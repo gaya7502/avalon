@@ -33,7 +33,7 @@ function tablePanel(game,score,opts) {
   const p=edit?.entry || (active?game.draft:null)
   const need=active?sizes[game.count][active.mission-1]:0
   const votes=p?tally(p.votes):null
-  const title=edit?`改 ${edit.mission}-${edit.attempt}`:active?`任務${CN[active.mission]}`:'本局結束'
+  const title=edit?`改 ${edit.mission}-${edit.attempt}`:active?`任務${CN[active.mission]}`:score.ending==='assassin'?'刺殺階段':'本局結束'
   const modes=[['captain','crown','隊長'],['team','users','出隊'],['vote','vote','投票']]
   const center=`<small>${title}</small>${!p?crest:mode==='captain'?`<strong>${p.leader?`${p.leader} 號隊長`:'點選隊長'}</strong>`:
     mode==='team'?`<strong>出隊 ${p.team.length} / ${need}</strong>`:

@@ -124,7 +124,28 @@ function dismiss() {
 function pulse(el) {
   if (!reduced()) el?.animate?.([{scale:'.91'},{scale:'1.06',offset:.65},{scale:'1'}],{duration:230,easing:'ease-out'})
 }
-function render({top=false,follow=false,flash,enter=false}={}) {
+// 換位前後以號碼配對，讓玩家看清楚名字和座位一起移動的方向。
+function chairPositions(root) {
+  const pos=new Map()
+  if (!reduced()) for (const el of root.querySelectorAll?.('.chair')||[]) {
+    pos.set(el.dataset.v,el.getBoundingClientRect())
+  }
+  return pos
+}
+function moveChairs(root,pos) {
+  if (!pos?.size) return
+  for (const el of root.querySelectorAll('.chair')) {
+    const start=pos.get(el.dataset.v)
+    if (!start) continue
+    const end=el.getBoundingClientRect()
+    const x=start.left-end.left,y=start.top-end.top
+    if (Math.hypot(x,y)<2) continue
+    el.animate?.([{translate:x+'px '+y+'px',opacity:.8},{translate:'0px 0px',opacity:1}],
+      {duration:290,easing:'cubic-bezier(.18,.78,.24,1)'})
+  }
+}
+function render({top=false,follow=false,flash,enter=false,moving=false}={}) {
+  const positions=moving?chairPositions(app):null
   const oldFocus=document.activeElement?.closest?.('button')
   const keyFocus=oldFocus?.matches(':focus-visible') && !sheet.open
   const previous=app.querySelector?.('.grid-wrap')
@@ -142,6 +163,7 @@ function render({top=false,follow=false,flash,enter=false}={}) {
     } else wrap.scrollTop=pos[0]
   }
   if (top) window.scrollTo(0,0)
+  moveChairs(app,positions)
   if (keyFocus) {
     const next=[...app.querySelectorAll('button')].find(b=>b.dataset.act===oldFocus.dataset.act && b.dataset.v===oldFocus.dataset.v)
     next?.focus({preventScroll:true})
@@ -151,10 +173,16 @@ function render({top=false,follow=false,flash,enter=false}={}) {
 }
 
 function moveTo(id,smooth=true) {
-  const target=app.querySelector?.(id==='table'?'.overview':'#'+id)
+  let target=app.querySelector?.(id==='table'?'.overview':'#'+id)
+  if (id==='table' && target) {
+    const dock=app.querySelector('.dock').offsetHeight
+    const bar=app.querySelector('.play-head').offsetHeight
+    if (dock && target.offsetHeight+bar+dock+8>window.innerHeight) target=app.querySelector('#table')
+  }
   target?.scrollIntoView?.({block:'start',behavior:smooth&&!reduced()?'smooth':'instant'})
 }
 function jump(id) {
+  if (id!=='guesses' && visible) hidePersonal()
   if (id==='table'&&folded) setFolded(false)
   section=id
   moveTo(id)
@@ -352,11 +380,13 @@ function savePlayers(frame) {
 }
 function refreshMap(frame,changed=[]) {
   const map=sheet.querySelector('#arrange-map')
+  const positions=changed.length>1?chairPositions(map):null
   map.innerHTML=arrangeMap(frame)
+  moveChairs(map,positions)
   for (const el of sheet.querySelectorAll?.('.name-field')||[]) {
     el.classList.toggle('focused',Number(el.querySelector('input').dataset.name)===frame.selected)
   }
-  for (const n of changed) pulse(map.querySelector?.(`[data-v="${n}"]`))
+  if (changed.length===1) pulse(map.querySelector?.(`[data-v="${changed[0]}"]`))
 }
 function swap(frame,a,b) {
   frame.order=swapSeats(frame.order,a,b)
@@ -369,7 +399,7 @@ function arrange(frame,kind) {
   else if (kind==='reverse') frame.order=[bottom,...others.reverse()]
   else frame.order=faceMe(frame.order,frame.me)
   frame.selected=0
-  refreshMap(frame)
+  refreshMap(frame,frame.order)
 }
 
 // 點一下交換，或在調整面板中用單指拖曳。常用的圓桌畫面仍可正常滑動頁面。
@@ -465,7 +495,8 @@ async function perform(action,value='') {
       else {
         chosen=n
         if (!pinned) order=faceMe(order,chosen)
-        render({flash:'.chair.own'})
+        render({flash:'.chair.own',moving:true})
+        app.querySelector?.('.start')?.scrollIntoView?.({block:'nearest',behavior:reduced()?'instant':'smooth'})
       }
       break
     case 'start':startGame();break

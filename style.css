@@ -497,14 +497,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,.grid-wrap:focus-v
 .matrix .panel-head {padding:0 var(--pad);margin-bottom:7px}
 .grid-wrap {position:relative;overflow:auto;max-height:clamp(254px,52svh,478px);scrollbar-color:#536a89 #132038;scrollbar-width:thin;overscroll-behavior-x:contain}
 .grid {width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px;text-align:center;color:#d7e4f6;font-variant-numeric:tabular-nums}
-.grid.players-10 {min-width:346px}
-.grid.players-9 {min-width:316px}
+.grid.players-10,.grid.players-9 {min-width:296px}
 .grid .row-label {width:46px}
 .grid td,.grid th {padding:0;background:#111e35;border-right:1px solid #2a3952;border-bottom:1px solid #31415d}
 .grid tr>:last-child {border-right:0}
 .grid tr>th:first-child {position:sticky;left:0;z-index:2;font-weight:550;color:#b4c3d9;background:#16253d}
 .grid thead th:first-child,.grid tfoot tr th:first-child {z-index:4;font-size:12px}
 .grid thead th {background:#1c2c45;position:sticky;top:0;z-index:3;border-top:1px solid #344664;box-shadow:0 2px 3px #09122444}
+.grid thead th:not(:first-child) {vertical-align:top}
 .grid thead th.mine {background:#223d5d;color:#bbe0ff}
 .column-player {width:100%;min-height:42px;gap:4px;flex-direction:column;padding:7px 0}
 .column-player b {font:650 16px/1.15 var(--digits)}
@@ -636,6 +636,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.grid-wrap:focus-v
 }
 @media(max-width:365px) {
   .brand .crest {width:24px;height:24px}
+  .grid .row-label {width:44px}
+  .grid .column-player b {font-size:15px}
   .head-btn {min-width:36px;padding-inline:3px;font-size:13px}
   .head-tools .icon-btn {width:30px;margin-right:-3px}
   .brand h1 {font-size:15px}
@@ -665,6 +667,33 @@ button:focus-visible,input:focus-visible,select:focus-visible,.grid-wrap:focus-v
   .config .start {margin-top:14px;min-height:47px}
   .setup-box .orbit:not(.orbit-8,.orbit-9,.orbit-10) {height:209px}
   .config .start+.privacy {margin-top:8px}
+}
+/* 短螢幕保留整排操作鍵與圓桌，優先縮短裝飾與區塊間距。 */
+@media(max-height:759px) and (max-width:600px) {
+  .play-page {--head:calc(50px + var(--top))}
+  .head-inner {min-height:50px}
+  .board {padding-top:8px}
+  .board,.overview,.records {gap:9px}
+  .overview,.panel {scroll-margin-top:calc(var(--head) + 8px)}
+  .tracker {padding-block:8px 7px}
+  .quests {margin-block:10px 4px}
+  .quests:before {top:16px}
+  .quest {gap:4px}
+  .medal {width:34px;height:34px;font-size:17px}
+  .quest small {min-height:15px;font-size:12px}
+  .table-panel {padding-block:8px}
+  .table-panel .panel-head {margin-bottom:4px}
+  .modes {margin-top:5px}
+  .mode-hint {margin-top:5px}
+  .dock button {min-height:53px;font-size:11px;gap:2px}
+}
+@media(max-height:640px) and (max-width:600px) {
+  .table-panel {display:flex;flex-direction:column}
+  .table-panel .modes {order:-1;margin:1px 0 7px}
+  .table-panel .panel-head {order:-2}
+  .table-panel .mode-hint {margin-block:6px 2px}
+  .quest small {font-size:11px}
+  .config .start {margin-top:11px}
 }
 @media(min-width:601px) {
   .play-page {background:radial-gradient(ellipse at 38% 0%,#172641 0,transparent 740px),var(--ink);min-height:100vh}

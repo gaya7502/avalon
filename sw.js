@@ -1,7 +1,7 @@
 // 只處理本專案的靜態檔案，避免影響同一個 GitHub Pages 網域上的其他網站。
 const ROOT = self.registration.scope
 const PREFIX = 'avalon-notes:' + new URL(ROOT).pathname + ':'
-const CACHE = PREFIX + '2026.12.23-2'
+const CACHE = PREFIX + '2026.12.23-3'
 const FILES = [
   './', 'index.html', 'app.js', 'rules.js', 'ui.js', 'board.js', 'sheets.js', 'style.css',
   'avalon.webp', 'manifest.webmanifest', 'crest.svg', 'icon-180.png',
