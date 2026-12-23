@@ -1,9 +1,13 @@
-import { newGame, withSeating, faceMe, seatIds, swapSeats, resizeOrder, nextAtTable, tally, project,
+import { newGame, withSeating, seatIds, tally, project,
   validGame, saveRecord, takeBack, hasMarks, draft, sizes, platformFor, roles } from './rules.js'
 import { setupScreen, roleSheet, who } from './ui.js'
 import { appView } from './board.js'
 import { sheetMarkup, installation, help, confirmation, review, picker, inspect, menu, cellSheet, players, arrangeMap } from './sheets.js'
 
+import { defaultLayout, validLayout, copyLayout, resizeLayout, changeLayout, swapPlaces, moveByKey } from './seating.js'
+import { wireTable, positionTable, afterDrag, newTouch } from './table.js'
+
+const SETUP = 'avalon.long-table.setup.v1'
 const HISTORY = 'avalon.undo.v2'
 const COLLAPSE = 'avalon.folded.v2'
 const KEY = 'avalon.private-notes.v1'
@@ -17,7 +21,8 @@ const platform = platformFor(navigator.userAgent, navigator.platform, navigator.
 const displayMode = matchMedia('(display-mode: standalone)')
 const installed = () => displayMode.matches || navigator.standalone === true
 const clone = value=>JSON.parse(JSON.stringify(value))
-let game=null, resetting=false, count=7, chosen=0, names=[], order=seatIds(7), pinned=false
+let game=null, resetting=false, count=7, chosen=0, names=[]
+let seating={layout:defaultLayout(7),history:[]}
 let mode='team', folded=false, section='table', visible=false, edit=null, undo=[]
 let dismissed=false, offlineReady=false, nativePrompt=null
 let frames=[], toastTimer, stored=null, blocked=false
@@ -52,6 +57,25 @@ function resetView() {
   drafts.clear()
 }
 
+function storeSetup() {
+  if (game) return
+  try {localStorage.setItem(SETUP,JSON.stringify({count,chosen,names,layout:seating.layout}))}
+  catch {storageFailure()}
+}
+function restoreSetup() {
+  try {
+    const draft=JSON.parse(localStorage.getItem(SETUP))
+    if (!draft || !sizes[draft.count] || !Number.isInteger(draft.count) ||
+        !validLayout(draft.layout,draft.count) || !Number.isInteger(draft.chosen) ||
+        draft.chosen<0 || draft.chosen>draft.count || !Array.isArray(draft.names) ||
+        draft.names.length>10 || draft.names.some(name=>typeof name!=='string'||name.length>12)) return
+    count=draft.count
+    chosen=draft.chosen
+    names=draft.names
+    seating={layout:draft.layout,history:[]}
+  } catch { /* 若開局前的暫存毀損，仍可重新排位。 */ }
+}
+
 function restore(raw) {
   const value=raw?JSON.parse(raw):null
   if (value && !validGame(value)) throw new Error('無法載入這個版本的筆記。')
@@ -59,9 +83,10 @@ function restore(raw) {
   game=value?withSeating(value):null
   count=game?.count || 7
   chosen=0
-  order=seatIds(count)
+  seating={layout:defaultLayout(count),history:[]}
   names=[]
-  resetting=pinned=false
+  resetting=false
+  if (!game) restoreSetup()
   resetView()
   undo=[]
   try {
@@ -98,6 +123,7 @@ function save(next,method='step') {
   try {
     localStorage.removeItem?.(HISTORY)
     localStorage.setItem(KEY,data)
+    if (method==='start') localStorage.removeItem?.(SETUP)
     stored=data
     blocked=false
     warn('')
@@ -151,9 +177,11 @@ function render({top=false,follow=false,flash,enter=false,moving=false}={}) {
   const previous=app.querySelector?.('.grid-wrap')
   const pos=previous?[previous.scrollTop,previous.scrollLeft]:null
   app.innerHTML=playing()?appView(game,score(),{mode,folded,edit,visible,section,canUndo:canUndo()}):setupScreen({
-    count,chosen,names,order,resetting,platform,standalone:installed(),
+    count,chosen,names,layout:seating.layout,canUndo:seating.history.length>0,resetting,platform,standalone:installed(),
     banner:!installed()&&!dismissed&&!resetting&&platform!=='desktop'
   })
+  if (playing()) positionTable(app,game)
+  else wireTable(app,seating.layout,next=>applyLayout(seating,next))
   const wrap=app.querySelector?.('.grid-wrap')
   if (wrap) {
     if (pos) wrap.scrollLeft=pos[1]
@@ -236,6 +264,7 @@ function drawSheet(keep=false) {
   sheet.className = 'sheet-'+current().name
   sheet.innerHTML = sheetMarkup(title,body,frames.length>1)
   if (!sheet.open) { document.body.classList.add('modal'); sheet.showModal() }
+  if (current().name==='players') wirePanel(current())
   if (keep && focus?.act) {
     const next = [...sheet.querySelectorAll('button')].find(b=>b.dataset.act===focus.act && b.dataset.v===focus.v)
     next?.focus({preventScroll:true})
@@ -349,7 +378,7 @@ function saveCell(frame) {
 
 function startGame() {
   if (!chosen || chosen>count) return
-  if (!save(newGame(count,chosen,names,order),'start')) return
+  if (!save(newGame(count,chosen,names,seating.layout),'start')) return
   resetting=false
   resetView()
   close()
@@ -357,7 +386,7 @@ function startGame() {
 }
 function openPlayers(focus) {
   const list=playing()?game.people.map(p=>p.name):seatIds(count).map(n=>names[n-1]||'')
-  open('players',{focus,names:list,order:[...(playing()?game.order:order)],me:playing()?game.me:chosen,selected:0})
+  open('players',{focus,names:list,layout:copyLayout(playing()?game:seating.layout),history:[],me:playing()?game.me:chosen,selected:0})
   if (focus) {
     const input=sheet.querySelector('#name-'+focus)
     input?.focus?.({preventScroll:true})
@@ -368,84 +397,64 @@ function savePlayers(frame) {
   const clean=frame.names.map(s=>s.trim())
   if (playing()) {
     const people=game.people.map((p,i)=>({...p,name:clean[i]}))
-    if (!save({...game,people,order:frame.order})) return
+    if (!save({...game,people,...frame.layout})) return
   } else {
-    if (order.some((v,i)=>frame.order[i]!==v)) pinned=true
-    order=frame.order
+    if (different(seating.layout,frame.layout)) {
+      seating.history=[...seating.history.slice(-39),seating.layout]
+      seating.layout=frame.layout
+    }
     names=[...clean,...names.slice(count)]
+    storeSetup()
   }
   back()
   render()
   if (!sheet.open) toast('已儲存座位和名字')
 }
+function wirePanel(frame) {
+  wireTable(sheet.querySelector('#arrange-map'),frame.layout,next=>applyLayout(frame,next))
+}
 function refreshMap(frame,changed=[]) {
   const map=sheet.querySelector('#arrange-map')
   const positions=changed.length>1?chairPositions(map):null
   map.innerHTML=arrangeMap(frame)
+  wirePanel(frame)
   moveChairs(map,positions)
   for (const el of sheet.querySelectorAll?.('.name-field')||[]) {
     el.classList.toggle('focused',Number(el.querySelector('input').dataset.name)===frame.selected)
   }
   if (changed.length===1) pulse(map.querySelector?.(`[data-v="${changed[0]}"]`))
 }
-function swap(frame,a,b) {
-  frame.order=swapSeats(frame.order,a,b)
-  frame.selected=0
-  refreshMap(frame,[a,b])
-}
-function arrange(frame,kind) {
-  const [bottom,...others]=frame.order
-  if (kind==='sort') frame.order=faceMe(seatIds(frame.order.length),frame.me)
-  else if (kind==='reverse') frame.order=[bottom,...others.reverse()]
-  else frame.order=faceMe(frame.order,frame.me)
-  frame.selected=0
-  refreshMap(frame,frame.order)
-}
-
-// 點一下交換，或在調整面板中用單指拖曳。常用的圓桌畫面仍可正常滑動頁面。
-let drag=null, ignoreTap=0
-sheet.addEventListener('pointerdown',e=>{
-  const el=e.target.closest?.('[data-act="select-place"]')
-  if (!el || !e.isPrimary || e.button!==0 || current()?.name!=='players') return
-  ignoreTap=0
-  el.setPointerCapture(e.pointerId)
-  drag={el,x:e.clientX,y:e.clientY,id:e.pointerId,a:Number(el.dataset.v),b:0,moving:false}
-})
-sheet.addEventListener('pointermove',e=>{
-  if (e.pointerId!==drag?.id || !drag) return
-  const {el}=drag, x=e.clientX-drag.x, y=e.clientY-drag.y
-  if (!drag.moving && Math.hypot(x,y)<7) return
-  drag.moving=true
-  el.classList.add('dragged')
-  el.style.transform=`translate(calc(-50% + ${x}px),calc(-50% + ${y}px)) scale(1.08)`
-  drag.b=0
-  let target=null, best=52
-  for (const node of sheet.querySelectorAll('.chair')) {
-    node.classList.remove('drop-here')
-    if (node===el) continue
-    const r=node.getBoundingClientRect()
-    const d=Math.hypot(r.x+r.width/2-e.clientX,r.y+r.height/2-e.clientY)
-    if (d<best) {best=d;target=node}
+function different(a,b) {return JSON.stringify(a)!==JSON.stringify(b)}
+function applyLayout(state,next,backward=false) {
+  if (different(state.layout,next)&&!backward) {
+    state.history=[...state.history.slice(-39),state.layout]
   }
-  if (target) {
-    drag.b=Number(target.dataset.v)
-    target.classList.add('drop-here')
+  state.layout=next
+  if (state===seating) {
+    storeSetup()
+    render({moving:true})
+  } else {
+    state.selected=0
+    refreshMap(state,next.order)
   }
-})
-function finishDrag(e) {
-  if (!drag || e.pointerId!==drag.id) return
-  const {a,b,el,moving}=drag
-  drag=null
-  el.classList.remove('dragged')
-  el.style.removeProperty('transform')
-  if (!moving || current()?.name!=='players') return
-  ignoreTap=Date.now()+400
-  if (b && e.type==='pointerup') swap(current(),a,b)
-  else refreshMap(current())
 }
-sheet.addEventListener('pointerup',finishDrag)
-sheet.addEventListener('pointercancel',finishDrag)
-sheet.addEventListener('lostpointercapture',finishDrag)
+function arrange(state,kind) {
+  const {layout,history,selected}=state
+  if (kind==='undo') {
+    if (history.length) applyLayout(state,history.pop(),true)
+    return
+  }
+  const inUpper=layout.order.indexOf(selected)<layout.upper
+  const next=kind==='across'&&selected
+    ? moveByKey(layout,selected,inUpper?'ArrowDown':'ArrowUp')
+    : changeLayout(layout,kind)
+  applyLayout(state,next)
+}
+window.addEventListener('resize',()=>{
+  positionTable(app,playing()?game:seating.layout)
+  if (current()?.name==='players') positionTable(sheet,current().layout)
+})
+document.addEventListener('pointerdown',newTouch,{capture:true})
 sheet.addEventListener('input',e=>{
   const frame=current(),n=Number(e.target.dataset.name)
   if (frame?.name!=='players'||!n) return
@@ -485,17 +494,19 @@ async function perform(action,value='') {
       perform(frame.action,frame.value)
       break
     case 'choose-count':
+      if (n===count) return
       count=n
       if (chosen>n) chosen=0
-      order=pinned?resizeOrder(order,n):faceMe(seatIds(n),chosen)
-      render({flash:'.orbit'})
+      seating={layout:resizeLayout(seating.layout,n),history:[]}
+      storeSetup()
+      render({moving:true})
       break
     case 'choose-seat':
       if (frame?.name==='me') {frame.value=n;drawSheet(true)}
       else {
         chosen=n
-        if (!pinned) order=faceMe(order,chosen)
-        render({flash:'.chair.own',moving:true})
+        storeSetup()
+        render({flash:'.chair.own'})
         app.querySelector?.('.start')?.scrollIntoView?.({block:'nearest',behavior:reduced()?'instant':'smooth'})
       }
       break
@@ -505,19 +516,18 @@ async function perform(action,value='') {
       visible=false
       chosen=0
       count=game.count
-      order=[...game.order]
+      seating={layout:copyLayout(game),history:[]}
       names=game.people.map(p=>p.name)
-      pinned=false
       close()
       render({top:true,enter:true})
       break
     case 'cancel-reset':resetting=false;render({top:true,follow:true});break
     case 'players':openPlayers(n);break
     case 'select-place':
-      if (frame.selected && frame.selected!==n) swap(frame,frame.selected,n)
+      if (frame.selected && frame.selected!==n) applyLayout(frame,swapPlaces(frame.layout,frame.selected,n))
       else {frame.selected=frame.selected?0:n;refreshMap(frame,[n])}
       break
-    case 'arrange':arrange(frame,value);break
+    case 'arrange':arrange(frame || seating,value);break
     case 'clear-names':
       frame.names.fill('')
       for (const input of sheet.querySelectorAll?.('input[data-name]')||[]) input.value=''
@@ -561,7 +571,7 @@ async function perform(action,value='') {
 
     case 'change-me':open('me',{value:game.me});break
     case 'confirm-me':
-      if (save({...game,me:frame.value,order:faceMe(game.order,frame.value)})) {close();render()}
+      if (save({...game,me:frame.value})) {close();render()}
       break
     case 'jump':jump(value);break
     case 'privacy':
@@ -669,7 +679,7 @@ async function perform(action,value='') {
 
 document.addEventListener('click',e=>{
   const button=e.target.closest('button[data-act]')
-  if (!button || button.disabled || (button.dataset.act==='select-place'&&Date.now()<ignoreTap)) return
+  if (!button || button.disabled || afterDrag(e)) return
   perform(button.dataset.act,button.dataset.v)
 })
 document.addEventListener('change',e=>{

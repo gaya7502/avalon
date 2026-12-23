@@ -1,7 +1,11 @@
-import { goodCount, sizes, seatIds, threshold, tally, goodRoles, evilRoles, project, faceMe } from './rules.js'
+import { goodCount, sizes, seatIds, threshold, tally, goodRoles, evilRoles, project } from './rules.js'
+
+import { defaultLayout, rowsOf } from './seating.js'
 
 const strokes = {
-  table: '<ellipse cx="12" cy="12" rx="7.6" ry="6.6"/><path d="M10 2h4m-4 20h4M2 8l2-3m16 0 2 3M2 16l2 3m16 0 2-3"/>',
+  table: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M5 3h4m6 0h4M5 21h4m6 0h4"/>',
+  vertical: '<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/>',
+  minus: '<path d="M5 12h14"/>',
   swap: '<path d="M3 7h17l-4-4M21 17H4l4 4"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   align: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4M2 12h4m12 0h4M12 18v4"/><circle cx="12" cy="12" r="2"/>',
@@ -71,27 +75,47 @@ export const voteText=v=>v===1?'同意':v===-1?'反對':'未記'
 export const badge = (n,me) => `<span class="badge${n===me?' mine':''}">${n}</span>`
 export const roleColor = role => !role?'':goodRoles.includes(role)?'blue':'pink'
 
-export function roundTable({order,me,names,kind,selected=0,entry,mode,center}) {
-  const arranging=kind==='arrange', choosing=kind==='setup'
-  const chairs=order.map((n,i)=>{
-    const name=escape(names[n-1] || '')
-    const lead=entry?.leader===n, team=entry?.team.includes(n), v=entry?.votes[n-1]
-    const selectedSeat=arranging ? selected===n : choosing ? me===n : mode==='captain'?lead:mode==='team'?team:false
-    const title=[`${n} 號`,name,me===n?'我':'',lead?'隊長':'',team?'出隊':'',entry?voteText(v):''].filter(Boolean).join('，')
-    const action=arranging?'select-place':choosing?'choose-seat':entry?'at-table':'players'
-    const hint=arranging?'點選交換位置':choosing?'選為我的座號':!entry?'編輯玩家':mode==='captain'?'選隊長':mode==='team'?'切換出隊':'切換投票'
-    const seatClass=`chair pos-${i}${me===n?' own':''}${lead?' leading':''}${team?' deployed':''}${selected===n?' marked':''}`
-    const info=`<b>${n}</b>${name?`<span class="seat-name" dir="auto">${name}</span>`:''}
-      ${me===n?'<span class="own-tag">我</span>':''}
-      ${lead?`<span class="lead-tag">${icon('crown',15)}</span>`:''}
-      ${v?`<span class="vote-tag ${v===1?'ok':'ng'}">${symbol(v)}</span>`:''}`
-    const label=`${title}，${hint}`
-    return act(action,info,seatClass,n,(entry&&mode==='vote'||!entry&&!arranging&&!choosing)?labelled(label):pressed(!!selectedSeat,label))
+export function seatControls(layout,canUndo=false) {
+  const {upper,order}=layout
+  const total=order.length
+  return `<div class="seat-controls">
+    <div class="distribution">
+      ${act('arrange',icon('minus',16),'','less',labelled('上排減一人')+(upper===0?' disabled':''))}
+      <span role="status">上排 <b>${upper}</b><i></i>下排 <b>${total-upper}</b></span>
+      ${act('arrange',icon('add',16),'','more',labelled('上排加一人')+(upper===total?' disabled':''))}
+    </div>
+    ${act('arrange',icon('vertical',15)+'上下對調','flip','flip')}
+    ${act('arrange',icon('undo',17),'place-undo','undo',labelled('復原排位')+(canUndo?'':' disabled'))}
+  </div>`
+}
+
+export function longTable({layout,me,names=[],kind,selected=0,entry,mode,center}) {
+  const arranging=kind==='arrange',choosing=kind==='setup'
+  const seats=rowsOf(layout).map((row,side)=>{
+    const edge=side?'下排':'上排'
+    if (!row.length) return `<span class="empty-side" data-side="${side}">${kind==='live'?edge+'無人':'拖曳號碼到'+edge}</span>`
+    return row.map((n,i)=>{
+      const name=escape(names[n-1] || '')
+      const lead=entry?.leader===n, team=entry?.team.includes(n), v=entry?.votes[n-1]
+      const selectedSeat=arranging ? selected===n : choosing ? me===n : mode==='captain'?lead:mode==='team'?team:false
+      const title=[`${n} 號`,name,me===n?'我':'',`${edge}第 ${i+1} 位`,lead?'隊長':'',team?'出隊':'',entry?voteText(v):''].filter(Boolean).join('，')
+      const action=arranging?'select-place':choosing?'choose-seat':entry?'at-table':'players'
+      const hint=arranging?'點選交換位置':choosing?'點選我的座號或拖曳移動':!entry?'編輯玩家':mode==='captain'?'選隊長':mode==='team'?'切換出隊':'切換投票'
+      const seatClass=`chair${me===n?' own':''}${lead?' leading':''}${team?' deployed':''}${selected===n?' marked':''}`
+      const info=`<b>${n}</b>${name?`<span class="seat-name" dir="auto">${name}</span>`:''}
+        ${me===n?'<span class="own-tag">我</span>':''}
+        ${lead?`<span class="lead-tag">${icon('crown',15)}</span>`:''}
+        ${v?`<span class="vote-tag ${v===1?'ok':'ng'}">${symbol(v)}</span>`:''}`
+      const label=`${title}，${hint}`
+      const aria=(entry&&mode==='vote'||!entry&&!arranging&&!choosing)?labelled(label):pressed(!!selectedSeat,label)
+      return act(action,info,seatClass,n,`data-side="${side}" ${aria}`)
+    }).join('')
   }).join('')
-  return `<div class="orbit orbit-${order.length} ${kind}" role="group" aria-label="${order.length} 人圓桌">
-    <div class="felt" aria-hidden="true"><div class="engraving"></div></div>
+  return `<div class="long-table ${kind}" role="group" aria-label="${layout.order.length} 人長桌，上排 ${layout.upper} 人，下排 ${layout.order.length-layout.upper} 人">
+    <div class="felt" aria-hidden="true"><div class="engraving"></div><i></i><i></i><i></i><i></i></div>
     <div class="hub">${center}</div>
-    <div class="places">${chairs}</div>
+    <div class="places">${seats}</div>
+    ${kind!=='live'?'<div class="landing" aria-hidden="true"></div><div class="drag-status" aria-hidden="true"></div>':''}
   </div>`
 }
 
@@ -103,10 +127,10 @@ function installBanner(platform) {
     ${act('dismiss', icon('x',17), 'icon-btn', '', labelled('關閉安裝提示'))}</div>`
 }
 
-export function setupScreen({count, chosen, resetting, platform, banner, standalone, names=[], order}) {
+export function setupScreen({count, chosen, resetting, platform, banner, standalone, names=[], layout=defaultLayout(count), canUndo=false}) {
   const desktop = platform === 'desktop'
-  const layout = order || faceMe(seatIds(count),chosen)
-  const center = crest + (chosen ? `<strong>我是 ${chosen} 號</strong>` : '<strong>點選我的座號</strong>')
+  const center=`<div class="table-title">${crest}<strong>${chosen?`我是 ${chosen} 號`:'點號碼選自己'}</strong></div>
+    <small>上下拖曳換排，左右拖曳調位置</small>`
   return `<main class="setup-page">
     <div class="setup-box">
       ${titleArt}
@@ -125,9 +149,10 @@ export function setupScreen({count, chosen, resetting, platform, banner, standal
               act('choose-count', n, 'count', n, pressed(+n===count,`${n} 人`))).join('')}</div>
           </div>
           <div class="field my-seat">
-            <div class="apart">${heading('table','我的座號')}
-              ${act('players',icon('pen',15)+'排座位・填名字','roster-btn')}</div>
-            ${roundTable({kind:'setup',order:layout,me:chosen,names,center})}
+            <div class="apart">${heading('table','長桌座位')}
+              ${act('players',icon('pen',15)+'名字與排位','roster-btn')}</div>
+            ${longTable({kind:'setup',layout,me:chosen,names,center})}
+            ${seatControls(layout,canUndo)}
             <div class="selection sr" role="status">${chosen?`我是 ${chosen} 號`:'請選擇座號'}</div>
           </div>
           ${resetting ? '<p class="reset-info">沿用玩家和座位。按「開始新局」會清除上局紀錄與推理。</p>' : ''}

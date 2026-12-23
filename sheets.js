@@ -1,4 +1,4 @@
-import {act, icon, pressed, labelled, detail, sides, timeline, voteSummary, escape, roundTable, who, chooseSeat, crest} from './ui.js'
+import {act, icon, pressed, labelled, detail, sides, timeline, voteSummary, escape, longTable, seatControls, who, chooseSeat, crest} from './ui.js'
 import {seatIds, threshold, sizes, tally} from './rules.js'
 
 export function sheetMarkup(title, body, back=false) {
@@ -45,22 +45,24 @@ export function picker(count, selected) {
     ${chooseSeat(count,selected)}${act('confirm-me','確認座號','primary wide')}`
 }
 
-export function arrangeMap({names,order,me,selected}) {
-  const center=selected?`${icon('swap',22)}<strong>已選 ${selected} 號</strong><small>再點一位互換</small>`:
-    `${crest}<strong>點兩位互換</strong><small>也可以拖曳</small>`
-  return roundTable({kind:'arrange',order,me,names,selected,center})
+export function arrangeMap({names,layout,me,selected,history=[]}) {
+  const inUpper=layout.order.indexOf(selected)<layout.upper
+  const center=selected?`<strong>已選 ${selected} 號・再點一位互換</strong>
+    ${act('arrange',icon(inUpper?'down':'up',15)+(inUpper?'移到下排':'移到上排'),'hub-btn','across')}`:
+    `<div class="table-title">${crest}<strong>拖曳號碼調位置</strong></div><small>也可依序點兩個號碼互換</small>`
+  return longTable({kind:'arrange',layout,me,names,selected,center})+seatControls(layout,history.length>0)
 }
 
 export function players(frame) {
-  const {names,order,me,focus}=frame
+  const {names,layout:{order},me,focus}=frame
   const fields=seatIds(order.length).map(n=>`<label class="name-field${n===focus?' focused':''}"><b>${n}</b>
     <input type="text" inputmode="text" autocomplete="off" enterkeyhint="${n===names.length?'done':'next'}" maxlength="12" spellcheck="false"
       id="name-${n}" data-name="${n}" placeholder="${n===me?'我':'名字'}" value="${escape(names[n-1]||'')}" aria-label="${n} 號名字" dir="auto"></label>`).join('')
   return `<div id="arrange-map">${arrangeMap(frame)}</div>
     <div class="layout-tools">
-      ${act('arrange','依序排列','', 'sort')}
-      ${act('arrange',icon('swap',15)+'反向','', 'reverse')}
-      ${act('arrange',icon('align',15)+'我在下方','', 'center',me?'':'disabled')}
+      ${act('arrange','平均排開','', 'even')}
+      ${act('arrange',icon('swap',15)+'左右反轉','', 'reverse')}
+      ${act('arrange',icon('reset',15)+'重設座位','', 'sort')}
     </div>
     <div class="name-head apart"><h3>玩家名字 <small>選填</small></h3>${act('clear-names','清空名字','link-btn')}</div>
     <div class="name-fields">${fields}</div>
@@ -104,16 +106,17 @@ export function menu(game, ready, standalone) {
       ${game.records.length ? item('take-back','undo','撤回上筆提案') : ''}
       ${item('new','reset','再開一局')}
     </div>
-    <div class="storage-note">${icon(ready?'check':'lock',15)}${ready?'已可離線使用 ・ 圓桌版':'紀錄保存在此瀏覽器'}</div>`
+    <div class="storage-note">${icon(ready?'check':'lock',15)}${ready?'已可離線使用 ・ 長桌版':'紀錄保存在此瀏覽器'}</div>`
 }
 
 export function help() {
   const table = Object.keys(sizes).map(c=>`<tr><th scope="row">${c} 人</th>${sizes[c].map((s,i)=>`<td>${s}${threshold(+c,i+1)===2?'<sup>雙</sup>':''}</td>`).join('')}</tr>`).join('')
   return `<div class="guide">
     <h3>1　照著現場排座位</h3>
-    <p>選人數後點自己的號碼，自己的座位會轉到下方。按「玩家」填名字。拖曳座位或點兩個號碼即可互換位置。名字和紀錄跟著號碼移動，改座位不會改票。</p>
+    <p>選人數後點號碼標記自己，直接拖曳就能換排、調整左右順序和間距。按「上下對調」能交換兩整排，按「＋」「−」能調整上排人數。鍵盤也可以用方向鍵移動號碼。</p>
+    <p>開局前按「名字與排位」，開局後按「排座位」。點一位可選擇移到另一排，再點另一位就能互換。按「平均排開」可保留順序並對齊間距。姓名、投票和筆記都跟著號碼。</p>
     <h3>2　記錄投票和結果</h3>
-    <p>在圓桌下選「隊長」「出隊」或「投票」，再點座位。每次提案會由順時針下一位接任隊長，可手動更改。投票依序切換同意、反對、空白。多數同意時可先標反對的人，再按「其餘同意」。</p>
+    <p>在長桌下選「隊長」「出隊」或「投票」，再點座位。每次提案會由順時針下一位接任隊長（上排往右、下排往左），可手動更改。投票依序切換同意、反對、空白。多數同意時可先標反對的人，再按「其餘同意」。</p>
     <h3>3　記錄任務結果</h3>
     <p>組隊要過半數同意，平票算否決。票數不足時可以手動選現場結果。組隊通過後，記下失敗票數。若同一任務連續五次組隊失敗，壞人獲勝。</p>
     <table aria-label="各任務出隊人數"><thead><tr><th>玩家</th>${seatIds(5).map(n=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${table}</tbody></table>

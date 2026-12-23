@@ -1,3 +1,5 @@
+import { defaultLayout, legacyLayout, validLayout, copyLayout } from './seating.js'
+
 // 記錄用的標準人數表。任務、提案、座號皆以 1 起算，votes[0] 是 1 號。
 export const sizes = {
   5: [2, 3, 2, 3, 3],
@@ -17,7 +19,7 @@ export const draft = (count, leader=0) => ({ leader, team: [], votes: Array(coun
 export const hasMarks = proposal => proposal.team.length > 0 || proposal.votes.some(Boolean)
 export const nextLeader = (count, leader) => leader ? leader % count + 1 : 0
 
-// order[0] 在畫面正下方，接著順時針。各筆紀錄永遠以號碼索引。
+// 各筆紀錄永遠以號碼索引。舊資料的座次從正下方起算。
 export function validOrder(order, count) {
   return Array.isArray(order) && order.length === count && new Set(order).size === count
     && order.every(n => inRange(n, 1, count))
@@ -26,29 +28,22 @@ export function faceMe(order, me) {
   const i = order.indexOf(me)
   return i > 0 ? [...order.slice(i), ...order.slice(0,i)] : [...order]
 }
-export function swapSeats(order, a, b) {
-  if (!order.includes(a) || !order.includes(b)) return [...order]
-  return order.map(n=>n===a?b:n===b?a:n)
-}
-export function resizeOrder(order, count) {
-  const keep = order.filter(n=>n<=count)
-  return [...keep,...seatIds(count).filter(n=>!keep.includes(n))]
-}
 export function nextAtTable(game, leader) {
   if (!leader) return 0
   const order=game.order
   return order ? order[(order.indexOf(leader)+1)%game.count] : nextLeader(game.count,leader)
 }
-export function newGame(count, me, names=[], order=faceMe(seatIds(count),me)) {
+export function newGame(count, me, names=[], layout=defaultLayout(count)) {
   return {
-    version: 1, count, me, order:[...order],
+    version: 1, count, me, ...copyLayout(layout),
     people: seatIds(count).map(n => ({ name: names[n-1] || '', role: '', note: '' })),
     records: [], draft: draft(count,1), assassination: null
   }
 }
 
 export function withSeating(game) {
-  return { ...game, order: game.order || faceMe(seatIds(game.count),game.me),
+  const layout=game.upper===undefined ? legacyLayout(game.order || faceMe(seatIds(game.count),game.me)) : copyLayout(game)
+  return { ...game, ...layout,
     people: game.people.map(p=>({ name:'', ...p })) }
 }
 
@@ -119,7 +114,9 @@ export function validGame(state) {
     if (!state || state.version !== 1 || !inRange(state.count, 5, 10)) return false
     const {count, me, people, draft: pending, records, assassination} = state
     if (!inRange(me, 1, count) || !Array.isArray(people) || people.length !== count) return false
-    if (state.order !== undefined && !validOrder(state.order,count)) return false
+    if (state.upper!==undefined || state.pins!==undefined) {
+      if (!validLayout(state,count)) return false
+    } else if (state.order!==undefined && !validOrder(state.order,count)) return false
     if (!people.every(p => roles.includes(p.role) && typeof p.note === 'string' && p.note.length <= 300
         && (p.name === undefined || (typeof p.name === 'string' && p.name.length <= 12)))) return false
     if (!validProposal(pending, count) || !Array.isArray(records) || records.length > 25) return false

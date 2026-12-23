@@ -1,5 +1,5 @@
 import { sizes, seatIds, goodCount, threshold, tally, statistics, nextAtTable, roles, goodRoles, evilRoles } from './rules.js'
-import { act, icon, crest, pressed, labelled, escape, who, playerName, roundTable, badge,
+import { act, icon, crest, pressed, labelled, escape, who, playerName, longTable, badge,
   roleColor, endView, CN, romans, symbol, voteText, heading, privacy, sparks, voteSummary } from './ui.js'
 
 function tracker(game, score) {
@@ -40,11 +40,11 @@ function tablePanel(game,score,opts) {
     `<strong><span class="blue">○ ${votes.yes}</span>　<span class="pink">✕ ${votes.no}</span></strong>`}
     ${act('jump',(p?mode==='vote'&&votes.approved!==null?'記結果':'記票':'看結果')+icon('next',13),'hub-btn','editor')}`
   const arrange=act('players',icon('swap',16)+'排座位','roster-btn')
-  const toggle=act('fold',icon(folded?'down':'up',18),'icon-btn','',labelled(folded?'展開圓桌':'收合圓桌')+` aria-expanded="${!folded}"`)
+  const toggle=act('fold',icon(folded?'down':'up',18),'icon-btn','',labelled(folded?'展開長桌':'收合長桌')+` aria-expanded="${!folded}"`)
   return `<section class="panel table-panel${folded?' folded':''}" id="table">
-    <div class="panel-head">${heading('table','圓桌')}${act('change-me',`我・${game.me} 號`,'self-link')}${arrange}${toggle}</div>
-    ${!folded?`${roundTable({kind:'live',order:game.order,me:game.me,names:game.people.map(p=>p.name),entry:p,mode,center})}
-      ${p?`<div class="modes" role="group" aria-label="圓桌操作">
+    <div class="panel-head">${heading('table','長桌')}${act('change-me',`我・${game.me} 號`,'self-link')}${arrange}${toggle}</div>
+    ${!folded?`${longTable({kind:'live',layout:game,me:game.me,names:game.people.map(p=>p.name),entry:p,mode,center})}
+      ${p?`<div class="modes" role="group" aria-label="長桌操作">
         ${modes.map(([key,glyph,label])=>act('mode',icon(glyph,16)+label,'',key,pressed(key===mode))).join('')}</div>
         <p class="mode-hint">${mode==='captain'?'點座位指定隊長，再點一次就取消':mode==='team'?'點座位選出隊玩家，金色代表已選取':'點座位切換　○ 同意 → ✕ 反對 → 空白'}</p>`:''}`:''}
   </section>`
@@ -184,7 +184,7 @@ function guesses(game,visible) {
 
 export function appView(game,score,options={}) {
   const opts={mode:'team',folded:false,edit:null,visible:false,canUndo:false,...options}
-  const nav=[['table','table','圓桌'],['matrix','log','戰況表'],['editor','vote',score.ending&&!opts.edit?'結果':'記票'],['guesses','mask','推理']]
+  const nav=[['table','table','長桌'],['matrix','log','戰況表'],['editor','vote',score.ending&&!opts.edit?'結果':'記票'],['guesses','mask','推理']]
   return `<div class="play-page">
     <header class="play-head"><div class="head-inner"><div class="brand">${crest}<h1><small>AVALON</small>阿瓦隆戰況表</h1></div>
       <div class="head-tools">
