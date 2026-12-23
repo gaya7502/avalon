@@ -1,6 +1,10 @@
-import { goodCount, sizes, seatIds, threshold, tally, hasMarks, goodRoles, evilRoles, project } from './rules.js'
+import { goodCount, sizes, seatIds, threshold, tally, goodRoles, evilRoles, project, faceMe } from './rules.js'
 
 const strokes = {
+  table: '<ellipse cx="12" cy="12" rx="7.6" ry="6.6"/><path d="M10 2h4m-4 20h4M2 8l2-3m16 0 2 3M2 16l2 3m16 0 2-3"/>',
+  swap: '<path d="M3 7h17l-4-4M21 17H4l4 4"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  align: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4M2 12h4m12 0h4M12 18v4"/><circle cx="12" cy="12" r="2"/>',
   users: '<circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/>',
   user: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
@@ -58,6 +62,39 @@ export function chooseSeat(count, chosen) {
   ).join('')}</div>`
 }
 
+
+export const CN=['','一','二','三','四','五']
+export const playerName=(game,n)=>escape(game.people[n-1]?.name || '')
+export const who=(game,n)=>`${n} 號${playerName(game,n)?' '+playerName(game,n):''}${n===game.me?'（我）':''}`
+export const symbol=v=>v===1?'○':v===-1?'✕':''
+export const voteText=v=>v===1?'同意':v===-1?'反對':'未記'
+export const badge = (n,me) => `<span class="badge${n===me?' mine':''}">${n}</span>`
+export const roleColor = role => !role?'':goodRoles.includes(role)?'blue':'pink'
+
+export function roundTable({order,me,names,kind,selected=0,entry,mode,center}) {
+  const arranging=kind==='arrange', choosing=kind==='setup'
+  const chairs=order.map((n,i)=>{
+    const name=escape(names[n-1] || '')
+    const lead=entry?.leader===n, team=entry?.team.includes(n), v=entry?.votes[n-1]
+    const selectedSeat=arranging ? selected===n : choosing ? me===n : mode==='captain'?lead:mode==='team'?team:false
+    const title=[`${n} 號`,name,me===n?'我':'',lead?'隊長':'',team?'出隊':'',entry?voteText(v):''].filter(Boolean).join('，')
+    const action=arranging?'select-place':choosing?'choose-seat':entry?'at-table':'players'
+    const hint=arranging?'點選交換位置':choosing?'選為我的座號':!entry?'編輯玩家':mode==='captain'?'選隊長':mode==='team'?'切換出隊':'切換投票'
+    const seatClass=`chair pos-${i}${me===n?' own':''}${lead?' leading':''}${team?' deployed':''}${selected===n?' marked':''}`
+    const info=`<b>${n}</b>${name?`<span class="seat-name" dir="auto">${name}</span>`:''}
+      ${me===n?'<span class="own-tag">我</span>':''}
+      ${lead?`<span class="lead-tag">${icon('crown',15)}</span>`:''}
+      ${v?`<span class="vote-tag ${v===1?'ok':'ng'}">${symbol(v)}</span>`:''}`
+    const label=`${title}，${hint}`
+    return act(action,info,seatClass,n,(entry&&mode==='vote'||!entry&&!arranging&&!choosing)?labelled(label):pressed(!!selectedSeat,label))
+  }).join('')
+  return `<div class="orbit orbit-${order.length} ${kind}" role="group" aria-label="${order.length} 人圓桌">
+    <div class="felt" aria-hidden="true"><div class="engraving"></div></div>
+    <div class="hub">${center}</div>
+    <div class="places">${chairs}</div>
+  </div>`
+}
+
 function installBanner(platform) {
   const ios = platform==='ios'
   return `<div class="install-tip">
@@ -66,8 +103,10 @@ function installBanner(platform) {
     ${act('dismiss', icon('x',17), 'icon-btn', '', labelled('關閉安裝提示'))}</div>`
 }
 
-export function setupScreen({count, chosen, resetting, platform, banner, standalone}) {
+export function setupScreen({count, chosen, resetting, platform, banner, standalone, names=[], order}) {
   const desktop = platform === 'desktop'
+  const layout = order || faceMe(seatIds(count),chosen)
+  const center = crest + (chosen ? `<strong>我是 ${chosen} 號</strong>` : '<strong>點選我的座號</strong>')
   return `<main class="setup-page">
     <div class="setup-box">
       ${titleArt}
@@ -86,10 +125,12 @@ export function setupScreen({count, chosen, resetting, platform, banner, standal
               act('choose-count', n, 'count', n, pressed(+n===count,`${n} 人`))).join('')}</div>
           </div>
           <div class="field my-seat">
-            <div class="apart">${heading('user','我的座號')}<span class="selection ${chosen?'gold':''}">${chosen?`我是 ${chosen} 號`:'請選擇座號'}</span></div>
-            ${chooseSeat(count,chosen)}
+            <div class="apart">${heading('table','我的座號')}
+              ${act('players',icon('pen',15)+'排座位・填名字','roster-btn')}</div>
+            ${roundTable({kind:'setup',order:layout,me:chosen,names,center})}
+            <div class="selection sr" role="status">${chosen?`我是 ${chosen} 號`:'請選擇座號'}</div>
           </div>
-          ${resetting ? '<p class="reset-info">按下「開始新局」後，上一局的紀錄會清除。</p>' : ''}
+          ${resetting ? '<p class="reset-info">沿用玩家和座位。按「開始新局」會清除上局紀錄與推理。</p>' : ''}
           ${act('start',`<span>${resetting?'開始新局':'開始記錄'}</span>${icon('arrow',21)}`,'primary start','',chosen?'':'disabled')}
           ${privacy}
         </div>
@@ -98,82 +139,10 @@ export function setupScreen({count, chosen, resetting, platform, banner, standal
   </main>`
 }
 
-export function tracker(game, score) {
-  const { mission, attempt, success, failure, outcomes, ending } = score
-  const { count } = game
-  return `<section class="tracker">
-    <div class="apart topline">
-      <h2>${ending?'本局戰況':`任務 ${mission} <span>第 ${attempt} 次提案</span>`}</h2>
-      <div class="scores"><span class="blue">${icon('shield',17)}成功 ${success}</span><span class="pink">${icon('bad',17)}失敗 ${failure}</span></div>
-    </div>
-    <div class="track">${sizes[count].map((size,i)=>{
-      const current = !ending && mission===i+1
-      const done = outcomes[i] !== null
-      const state = done ? (outcomes[i]?'won':'lost') : current?'current':''
-      const special = threshold(count,i+1)===2
-      const label = `任務 ${i+1}，${size} 人${special?'，兩張失敗票才失敗':''}${done?(outcomes[i]?'，成功':'，失敗'):current?'，目前任務':''}`
-      return act('inspect',`<span class="node">${done?icon(outcomes[i]?'check':'x',19):romans[i]}</span>
-        <small>${size} 人${special?'<em>雙</em>':''}</small>`, `station ${state}`, i+1, labelled(label))
-    }).join('')}</div>
-    ${!ending && (attempt===5 || threshold(count,mission)===2) ? `<div class="stage-hint">${attempt===5?'本次再遭否決，壞人獲勝。':''}${threshold(count,mission)===2?'此任務要有 2 張失敗票才會失敗。':''}</div>` : ''}
-  </section>`
-}
-
-export const badge = (n,me) => `<span class="badge${n===me?' mine':''}">${n}</span>`
-export const captain = n => n ? `${n} 號隊長` : '選隊長'
-
-export function voting(game, proposal, needed, edit=false) {
-  const { team, votes, leader } = proposal
-  const { missing } = tally(votes)
-  return `<section class="vote-panel">
-    <div class="vote-tools apart">
-      ${act('captain',`${icon('crown',17)}${captain(leader)}${icon('down',13)}`,'captain','',labelled('選擇隊長，選填'))}
-      <div class="shortcuts">
-        ${missing ? act('fill','其餘同意','quick blue',1)+act('fill','其餘反對','quick pink',-1) : '<span class="all-in">'+icon('check',15)+'已全數記錄</span>'}
-        ${act('clear',icon('reset',16),'icon-btn clear','',labelled('清空本次提案')+(hasMarks(proposal)||leader?'':' disabled'))}
-      </div>
-    </div>
-    <div class="row-head ballot"><span>座號</span><span>出隊 <b>${team.length}/${needed}</b></span><span>組隊投票</span></div>
-    ${seatIds(game.count).map(n=>{
-      const own = n===game.me, member = team.includes(n), vote = votes[n-1]
-      const who = `${badge(n,game.me)}${own?'<small class="gold">我</small>':''}${leader===n?icon('crown',12):''}`
-      return `<div class="ballot row">
-        ${edit ? `<span class="person">${who}</span>` : act('person',who,'person',n,labelled(`${n} 號${own?'（我）':''}的身分筆記`))}
-        ${act('team', icon(member?'check':'add',18),'on-team',n,pressed(member,`${n} 號出隊`))}
-        ${act('yes',icon('check',16)+'同意','yes vote-btn',n,pressed(vote===1,`${n} 號同意`))}
-        ${act('no',icon('x',16)+'反對','no vote-btn',n,pressed(vote===-1,`${n} 號反對`))}
-      </div>`
-    }).join('')}
-  </section>`
-}
-
 export const voteSummary = p => {
   const {yes,no,missing} = tally(p.votes)
   return `<div class="totals"><span class="blue">${yes} 同意</span><span class="pink">${no} 反對</span>${missing?`<span>${missing} 未記</span>`:''}</div>`
 }
-export function commitBar(p) {
-  const { approved } = tally(p.votes)
-  const action = approved===true?'記任務結果':approved===false?'記錄否決':'記錄提案'
-  return `<div class="commit-bar"><div>${voteSummary(p)}<small>${approved===true?'組隊通過':approved===false?'組隊未通過':'未記的票可稍後補上'}</small></div>
-    ${act('review',action+icon('arrow',17),'primary')}</div>`
-}
-
-export const roleColor = role => !role?'':goodRoles.includes(role)?'blue':'pink'
-export function peopleView(game, hidden) {
-  return `<section class="people section">
-    <div class="section-title apart"><h2>身分推測</h2>
-      ${act('privacy',icon(hidden?'show':'hide',17)+(hidden?'顯示推測':'隱藏推測'),'secondary small')}</div>
-    <p class="muted">${hidden?'推測和筆記已隱藏。':'點選座號，記下你的推測與線索。'}</p>
-    <div class="person-list">${game.people.map((p,i)=>{
-      const n = i+1
-      return act('person',`${badge(n,game.me)}
-        <div class="role-text"><strong>${n} 號${n===game.me?' <small>我</small>':''}</strong>
-        ${!hidden&&p.note?`<span>${escape(p.note)}</span>`:''}</div>
-        <span class="role-name ${hidden?'':roleColor(p.role)}">${hidden?'••••':p.role||'未標記'}</span>${icon('next',16)}`,'person-card',n,hidden?'disabled':'')
-    }).join('')}</div>
-  </section>`
-}
-
 export function roleSheet(game, seat, values) {
   const {role, note} = values
   const {log} = project(game)
@@ -226,13 +195,6 @@ export function timeline(game, score, filter=0) {
   </section>`).join('')
 }
 
-export function historyView(game,score) {
-  return `<section class="history section">
-    <div class="section-title apart"><h2>提案紀錄</h2>${score.log.length?act('take-back',icon('undo',16)+'撤回上筆','secondary small'):''}</div>
-    ${timeline(game,score)}
-  </section>`
-}
-
 export const endLabels = {
   rejected: ['壞人獲勝','同一個任務連續五次組隊遭到否決。'],
   failed: ['壞人獲勝','已有三個任務失敗。'],
@@ -246,28 +208,9 @@ export function endView(score) {
   return `<section class="final section">
     <div class="victory-icon ${pending?'gold':score.ending==='miss'?'blue':'pink'}">${icon(pending?'sword':'crown',40)}</div>
     <h2>${title}</h2><p>${reason}</p>
-    ${pending?`<div class="dual end-buttons">${act('assassinate','刺殺失敗','secondary blue','miss')}${act('assassinate','刺殺成功','secondary pink','hit')}</div>`:''}
+    ${pending?`<div class="dual end-buttons">${act('assassinate','沒刺中梅林','secondary blue','miss')}${act('assassinate','刺中梅林','secondary pink','hit')}</div>`:''}
     ${['hit','miss'].includes(score.ending)?act('assassinate','更正刺殺結果','link-btn','clear'):''}
     ${act('new',icon('reset',20)+'再開一局','primary wide')}
-    ${act('tab',icon('log',17)+'回顧紀錄','link-btn','history')}
+    ${act('jump',icon('log',17)+'回顧戰況表','link-btn','matrix')}
   </section>`
-}
-
-export function appView(game, score, tab, privacyOn) {
-  const nav = [['vote','vote',score.ending?'戰況':'記票'],['people','mask','身分'],['history','log','紀錄']]
-  const ballot = tab==='vote'&&!score.ending
-  return `<div class="play-page ${ballot?'active-ballot':''}">
-    <header class="play-head"><div class="brand">${crest}<h1>阿瓦隆筆記</h1></div>
-      <div class="head-tools">${act('change-me',icon('user',16)+`${game.me} 號`,'me')}
-      ${act('menu',icon('dots',22),'icon-btn','','aria-label="更多選項"')}</div>
-    </header>
-    <main class="desk">
-      <div class="side">${tracker(game,score)}
-        <nav class="nav" aria-label="主要功能">${nav.map(([id,glyph,name])=>act('tab',icon(glyph,21)+name,'tab',id,tab===id?'aria-current="page"':'')).join('')}</nav>
-        <div class="side-foot">${sides(game.count)}${act('help',icon('help',17)+'使用說明','link-btn')}${privacy}</div>
-      </div>
-      <div class="workbench">${ballot?voting(game,game.draft,score.needed)+commitBar(game.draft)
-       :tab==='people'?peopleView(game,privacyOn):tab==='history'?historyView(game,score):endView(score)}</div>
-    </main>
-  </div>`
 }

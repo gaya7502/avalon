@@ -17,12 +17,51 @@ export const draft = (count, leader=0) => ({ leader, team: [], votes: Array(coun
 export const hasMarks = proposal => proposal.team.length > 0 || proposal.votes.some(Boolean)
 export const nextLeader = (count, leader) => leader ? leader % count + 1 : 0
 
-export function newGame(count, me) {
+// order[0] 在畫面正下方，接著順時針。各筆紀錄永遠以號碼索引。
+export function validOrder(order, count) {
+  return Array.isArray(order) && order.length === count && new Set(order).size === count
+    && order.every(n => inRange(n, 1, count))
+}
+export function faceMe(order, me) {
+  const i = order.indexOf(me)
+  return i > 0 ? [...order.slice(i), ...order.slice(0,i)] : [...order]
+}
+export function swapSeats(order, a, b) {
+  if (!order.includes(a) || !order.includes(b)) return [...order]
+  return order.map(n=>n===a?b:n===b?a:n)
+}
+export function resizeOrder(order, count) {
+  const keep = order.filter(n=>n<=count)
+  return [...keep,...seatIds(count).filter(n=>!keep.includes(n))]
+}
+export function nextAtTable(game, leader) {
+  if (!leader) return 0
+  const order=game.order
+  return order ? order[(order.indexOf(leader)+1)%game.count] : nextLeader(game.count,leader)
+}
+export function newGame(count, me, names=[], order=faceMe(seatIds(count),me)) {
   return {
-    version: 1, count, me,
-    people: seatIds(count).map(() => ({ role: '', note: '' })),
-    records: [], draft: draft(count), assassination: null
+    version: 1, count, me, order:[...order],
+    people: seatIds(count).map(n => ({ name: names[n-1] || '', role: '', note: '' })),
+    records: [], draft: draft(count,1), assassination: null
   }
+}
+
+export function withSeating(game) {
+  return { ...game, order: game.order || faceMe(seatIds(game.count),game.me),
+    people: game.people.map(p=>({ name:'', ...p })) }
+}
+
+export function statistics(count, log) {
+  const trips=Array(count).fill(0), black=Array(count).fill(0)
+  for (const row of log) {
+    if (!row.approved) continue
+    for (const n of row.team) {
+      trips[n-1]++
+      if (row.fails>0) black[n-1]++
+    }
+  }
+  return {trips, black}
 }
 
 export function tally(votes) {
@@ -80,11 +119,14 @@ export function validGame(state) {
     if (!state || state.version !== 1 || !inRange(state.count, 5, 10)) return false
     const {count, me, people, draft: pending, records, assassination} = state
     if (!inRange(me, 1, count) || !Array.isArray(people) || people.length !== count) return false
-    if (!people.every(p => roles.includes(p.role) && typeof p.note === 'string' && p.note.length <= 300)) return false
+    if (state.order !== undefined && !validOrder(state.order,count)) return false
+    if (!people.every(p => roles.includes(p.role) && typeof p.note === 'string' && p.note.length <= 300
+        && (p.name === undefined || (typeof p.name === 'string' && p.name.length <= 12)))) return false
     if (!validProposal(pending, count) || !Array.isArray(records) || records.length > 25) return false
     if (!records.every(p => validProposal(p, count))) return false
     if (![null,'hit','miss'].includes(assassination)) return false
     const result = project(state)
+    if (pending.fails != null && (!inRange(pending.fails,0,result.needed) || tally(pending.votes).approved!==true)) return false
     return pending.team.length <= result.needed && (!assassination || result.success === 3)
   } catch {
     return false
@@ -107,8 +149,8 @@ export function saveRecord(game, record, index=game.records.length) {
     throw e
   }
   if (isNew || (index === updated.records.length - 1 && !hasMarks(game.draft) &&
-      game.draft.leader === nextLeader(game.count,game.records[index]?.leader))) {
-    updated.draft = draft(game.count, nextLeader(game.count,record.leader))
+      game.draft.leader === nextAtTable(game,game.records[index]?.leader))) {
+    updated.draft = draft(game.count, nextAtTable(game,record.leader))
   }
   if (result.ending && !isNew && hasMarks(game.draft)) {
     throw new Error('修改會讓本局提前結束。請先清空目前的提案。')

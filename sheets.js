@@ -1,5 +1,5 @@
-import {act, icon, pressed, labelled, detail, sides, timeline, voteSummary, escape, voting, chooseSeat} from './ui.js'
-import {seatIds, threshold, sizes, tally, hasMarks} from './rules.js'
+import {act, icon, pressed, labelled, detail, sides, timeline, voteSummary, escape, roundTable, who, chooseSeat, crest} from './ui.js'
+import {seatIds, threshold, sizes, tally} from './rules.js'
 
 export function sheetMarkup(title, body, back=false) {
   return `<div class="sheet-head">
@@ -25,12 +25,13 @@ export function review(game, stage) {
   const action = index !== undefined ? '儲存修改' :
     approved===false ? (attempt===5?'確認第 5 次否決':'確認否決，換下一隊') : '儲存紀錄'
   return `<div class="review-summary">${detail(entry, game.me)}</div>
+    ${entry.team.length<needed?`<p class="muted result-note">出隊名單還差 ${needed-entry.team.length} 人，儲存後可再補記。</p>`:''}
     ${auto===null?`<h3 class="review-title">這次組隊有通過嗎？</h3>
        <p class="muted">還有 ${missing} 票未記，可直接選擇現場結果。</p>
        <div class="dual approve">${act('approved','通過','choice blue',1,pressed(approved===true))}
          ${act('approved','否決','choice pink',0,pressed(approved===false))}</div>`:
       `<div class="status-line ${approved?'blue':'pink'}">${icon(approved?'check':'x',18)}組隊${approved?'通過':'未通過'}${missing?`<small>仍有 ${missing} 票可補記</small>`:''}</div>`}
-    ${approved?`<h3 class="review-title">任務有幾張失敗票？</h3>
+    ${approved?`<h3 class="review-title">任務有幾張黑票？</h3>
       <p class="muted">${required===2?'七人以上的第四個任務，至少 2 張失敗票才會失敗。':'有 1 張失敗票，任務就會失敗。'}</p>
       <div class="fail-count">${Array.from({length:needed+1},(_,i)=>act('fails',String(i),'choice',i,pressed(fails===i,`${i} 張失敗票`))).join('')}</div>
       <div class="outcome" role="status">${fails===null?'請選擇失敗票數':fails<required?'<strong class="blue">任務成功</strong>':'<strong class="pink">任務失敗</strong>'}</div>`:
@@ -39,17 +40,48 @@ export function review(game, stage) {
     ${act('commit',action,'primary wide','',complete?'':'disabled')}`
 }
 
-export function editBody(game, {entry,mission}) {
-  return `<div class="edit-body">${voting(game,entry,sizes[game.count][mission-1],true)}
-    <div class="edit-footer">${voteSummary(entry)}${act('review','核對結果'+icon('next',18),'primary')}</div></div>`
+export function picker(count, selected) {
+  return `<p class="muted">只變更「我」的標記，原有的投票和筆記會留在原座號。</p>
+    ${chooseSeat(count,selected)}${act('confirm-me','確認座號','primary wide')}`
 }
 
-export function picker(count, selected, captain) {
-  if (!captain) return `<p class="muted">只變更「我」的標記，原有的投票和筆記會留在原座號。</p>
-    ${chooseSeat(count,selected)}${act('confirm-me','確認座號','primary wide')}`
-  return `<p class="muted">可留白。選定後，下一次提案會自動帶入下一號。</p>
-    <div class="seats">${seatIds(count).map(n=>act('pick-leader',n,'seat',n,pressed(n===selected,`${n} 號隊長`))).join('')}</div>
-    ${act('pick-leader','略過隊長','secondary wide',0)}`
+export function arrangeMap({names,order,me,selected}) {
+  const center=selected?`${icon('swap',22)}<strong>已選 ${selected} 號</strong><small>再點一位互換</small>`:
+    `${crest}<strong>點兩位互換</strong><small>也可以拖曳</small>`
+  return roundTable({kind:'arrange',order,me,names,selected,center})
+}
+
+export function players(frame) {
+  const {names,order,me,focus}=frame
+  const fields=seatIds(order.length).map(n=>`<label class="name-field${n===focus?' focused':''}"><b>${n}</b>
+    <input type="text" inputmode="text" autocomplete="off" enterkeyhint="${n===names.length?'done':'next'}" maxlength="12" spellcheck="false"
+      id="name-${n}" data-name="${n}" placeholder="${n===me?'我':'名字'}" value="${escape(names[n-1]||'')}" aria-label="${n} 號名字" dir="auto"></label>`).join('')
+  return `<div id="arrange-map">${arrangeMap(frame)}</div>
+    <div class="layout-tools">
+      ${act('arrange','依序排列','', 'sort')}
+      ${act('arrange',icon('swap',15)+'反向','', 'reverse')}
+      ${act('arrange',icon('align',15)+'我在下方','', 'center',me?'':'disabled')}
+    </div>
+    <div class="name-head apart"><h3>玩家名字 <small>選填</small></h3>${act('clear-names','清空名字','link-btn')}</div>
+    <div class="name-fields">${fields}</div>
+    <p class="name-info">名字和紀錄跟著號碼移動。留白時只顯示號碼。</p>
+    <div class="save-layout">${act('save-players',icon('check',18)+'儲存座位與名字','primary wide')}</div>`
+}
+
+export function cellSheet(game,{seat,entry,mission,attempt}) {
+  const vote=entry.votes[seat-1]
+  const team=entry.team.includes(seat)
+  const captain=entry.leader===seat
+  const need=sizes[game.count][mission-1]
+  return `<div class="apart cell-heading"><h3>任務 ${mission} · 第 ${attempt} 次提案</h3>
+    ${act('players',icon('pen',15)+'改名字','roster-btn',seat)}</div>
+    <div class="cell-votes">${[[1,'○ 同意','blue'],[-1,'✕ 反對','pink'],[0,'清除','']].map(([v,name,color])=>act('cell-vote',name,'choice '+color,v,pressed(vote===v))).join('')}</div>
+    <div class="cell-flags">
+      ${act('cell-team',icon('users',18)+`派上任務　${entry.team.length} / ${need}`+(team?icon('check',18):''),'choice','',pressed(team))}
+      ${act('cell-captain',icon('crown',18)+'設為隊長'+(captain?icon('check',18):''),'choice','',pressed(captain))}
+    </div>
+    <div id="review-error" class="pink" role="alert"></div>
+    <div class="dual cell-footer">${act('full-edit','編輯整列','secondary')}${act('save-cell','完成','primary')}</div>`
 }
 
 export function inspect(m,game,score) {
@@ -65,26 +97,32 @@ export function menu(game, ready, standalone) {
   const item = (action,glyph,label,value='') => act(action,icon(glyph,19)+label+icon('next',16),'menu-item',value)
   return `<div class="menu-balance">${game.count} 人局 ${sides(game.count)}</div>
     <div class="menu">
+      ${item('players','table','排座位與名字')}
       ${item('change-me','user',`我的座號　${game.me} 號`)}
       ${item('help','help','使用說明與人數表')}
       ${item('install',standalone?'qr':'download',standalone?'分享網站':'安裝與分享')}
       ${game.records.length ? item('take-back','undo','撤回上筆提案') : ''}
       ${item('new','reset','再開一局')}
     </div>
-    <div class="storage-note">${icon(ready?'check':'lock',15)}${ready?'已可離線使用':'紀錄保存在此瀏覽器'}</div>`
+    <div class="storage-note">${icon(ready?'check':'lock',15)}${ready?'已可離線使用 ・ 圓桌版':'紀錄保存在此瀏覽器'}</div>`
 }
 
 export function help() {
   const table = Object.keys(sizes).map(c=>`<tr><th scope="row">${c} 人</th>${sizes[c].map((s,i)=>`<td>${s}${threshold(+c,i+1)===2?'<sup>雙</sup>':''}</td>`).join('')}</tr>`).join('')
   return `<div class="guide">
-    <h3>1　記下組隊投票</h3>
-    <p>點「＋」標記出隊的人，再記每位玩家的同意或反對。再點一次即可取消。「其餘同意」和「其餘反對」只會補上空白票。隊長與出隊名單可留白。</p>
-    <h3>2　記錄任務結果</h3>
+    <h3>1　照著現場排座位</h3>
+    <p>選人數後點自己的號碼，自己的座位會轉到下方。按「玩家」填名字。拖曳座位或點兩個號碼即可互換位置。名字和紀錄跟著號碼移動，改座位不會改票。</p>
+    <h3>2　記錄投票和結果</h3>
+    <p>在圓桌下選「隊長」「出隊」或「投票」，再點座位。每次提案會由順時針下一位接任隊長，可手動更改。投票依序切換同意、反對、空白。多數同意時可先標反對的人，再按「其餘同意」。</p>
+    <h3>3　記錄任務結果</h3>
     <p>組隊要過半數同意，平票算否決。票數不足時可以手動選現場結果。組隊通過後，記下失敗票數。若同一任務連續五次組隊失敗，壞人獲勝。</p>
     <table aria-label="各任務出隊人數"><thead><tr><th>玩家</th>${seatIds(5).map(n=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${table}</tbody></table>
     <p><b>雙</b> 表示這個任務至少要有兩張失敗票才會失敗。三個任務成功後可記錄刺殺結果。</p>
-    <h3>3　留下自己的線索</h3>
-    <p>點記票頁的座號，或從「身分」標記角色與筆記。「紀錄」裡能逐筆編輯，也能撤回最後一次提案。</p>
+    <h3>4　查戰況和修改紀錄</h3>
+    <p>金底是出隊玩家，白色角標是隊長。○ 代表同意，✕ 代表反對。每次任務有黑票，所有出隊者的「遇黑」就加一，即使該任務成功也會計入。遇黑次數不能判斷誰投了黑票。</p>
+    <p>點格子改一個人、點左側列號編輯整列、點黑白球修正結果。若更改組隊結果會影響後續提案，請從選單依序撤回。復原可回到本局最近 40 步。</p>
+    <h3>5　留下自己的線索</h3>
+    <p>「我的推理」預設隱藏。打開後可標記身分，點名字寫下筆記或查看歷次投票。切換到其他 App 時會自動藏起來。</p>
     <h3>紀錄存在哪裡？</h3>
     <p>不用登入，不會上傳投票或筆記。同一瀏覽器重新整理可接著記錄。不同裝置、瀏覽器或主畫面版可能各自儲存，建議先安裝，再從主畫面開局。清除網站資料、結束私密瀏覽或開新局會失去原紀錄。</p>
     ${act('install',icon('phone',18)+'安裝與分享','secondary wide')}

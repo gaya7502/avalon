@@ -1,7 +1,11 @@
-import { newGame, tally, project, validGame, saveRecord, takeBack, hasMarks, draft, sizes, platformFor } from './rules.js'
-import { appView, setupScreen, roleSheet } from './ui.js'
-import { sheetMarkup, installation, help, confirmation, review, editBody, picker, inspect, menu } from './sheets.js'
+import { newGame, withSeating, faceMe, seatIds, swapSeats, resizeOrder, nextAtTable, tally, project,
+  validGame, saveRecord, takeBack, hasMarks, draft, sizes, platformFor, roles } from './rules.js'
+import { setupScreen, roleSheet, who } from './ui.js'
+import { appView } from './board.js'
+import { sheetMarkup, installation, help, confirmation, review, picker, inspect, menu, cellSheet, players, arrangeMap } from './sheets.js'
 
+const HISTORY = 'avalon.undo.v2'
+const COLLAPSE = 'avalon.folded.v2'
 const KEY = 'avalon.private-notes.v1'
 const TIP = 'avalon.install-tip.v1'
 const PUBLIC_URL = 'https://gaya7502.github.io/avalon/'
@@ -12,16 +16,19 @@ const notice = document.querySelector('#notice')
 const platform = platformFor(navigator.userAgent, navigator.platform, navigator.maxTouchPoints)
 const displayMode = matchMedia('(display-mode: standalone)')
 const installed = () => displayMode.matches || navigator.standalone === true
-let game = null, resetting = false, count = 7, chosen = 0, tab = 'vote', privateView = false
-let dismissed = false, offlineReady = false, nativePrompt = null
-let frames = [], toastTimer
-let stored = null, blocked = false
-const current = () => frames[frames.length-1]
-const score = () => project(game)
-const editing = () => frames.find(s => s.name==='edit')
-const proposal = () => editing()?.entry || game.draft
-const playing = () => game && !resetting
-
+const clone = value=>JSON.parse(JSON.stringify(value))
+let game=null, resetting=false, count=7, chosen=0, names=[], order=seatIds(7), pinned=false
+let mode='team', folded=false, section='table', visible=false, edit=null, undo=[]
+let dismissed=false, offlineReady=false, nativePrompt=null
+let frames=[], toastTimer, stored=null, blocked=false
+const drafts=new Map()
+const current=()=>frames[frames.length-1]
+const score=()=>project(game)
+const playing=()=>game && !resetting
+const active=()=>edit||score()
+const proposal=()=>edit?.entry || game.draft
+const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+const canUndo=()=>!!(edit?edit.undo:undo).length
 function warn(text) {
   warning.hidden = !text
   warning.textContent = text
@@ -37,66 +44,142 @@ function storageFailure() {
   warn('無法在此瀏覽器保存紀錄。關閉或重新整理後，變更可能會消失。')
 }
 
-function restore(raw) {
-  const value = raw ? JSON.parse(raw) : null
-  if (value && !validGame(value)) throw new Error('無法載入這個版本的筆記。')
-  stored = raw
-  game = value
-  resetting = false
-  count = game?.count || 7
-  chosen = 0
-  tab = 'vote'
-  privateView = false
+function resetView() {
+  section='table'
+  mode='team'
+  visible=false
+  edit=null
+  drafts.clear()
 }
 
-function save() {
+function restore(raw) {
+  const value=raw?JSON.parse(raw):null
+  if (value && !validGame(value)) throw new Error('無法載入這個版本的筆記。')
+  stored=raw
+  game=value?withSeating(value):null
+  count=game?.count || 7
+  chosen=0
+  order=seatIds(count)
+  names=[]
+  resetting=pinned=false
+  resetView()
+  undo=[]
   try {
-    if (!blocked && localStorage.getItem(KEY)!==stored) {
-      sync()
-      return false
+    const h=JSON.parse(localStorage.getItem(HISTORY))
+    if (game && h?.head===raw && Array.isArray(h.steps)) {
+      undo=h.steps.slice(-40).filter(v=>validGame(v)&&v.count===game.count).map(withSeating)
     }
-    const data = JSON.stringify(game)
-    localStorage.setItem(KEY,data)
-    stored = data
-    if (blocked) { blocked = false; warn('') }
-  } catch { storageFailure() }
-  return true
+  } catch { /* 舊的復原紀錄不影響目前對局。 */ }
 }
+
 function sync() {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw=localStorage.getItem(KEY)
     if (raw===stored || blocked) return
     restore(raw)
     close()
-    render(true)
+    render({top:true,follow:true})
     toast('已載入另一個分頁的最新紀錄')
   } catch { storageFailure() }
 }
+
+// 保持 v1 的主紀錄格式，復原清單獨立保存。達配額時優先保留目前這局。
+function save(next,method='step') {
+  if (!validGame(next)) { toast('無法儲存，請確認座號與票數');return false }
+  const data=JSON.stringify(next)
+  if (method==='step' && JSON.stringify(game)===data) return true
+  try {
+    if (!blocked && localStorage.getItem(KEY)!==stored) {sync();return false}
+  } catch { storageFailure() }
+  if (method==='start') undo=[]
+  else if (method==='undo') undo.pop()
+  else undo=[...undo.slice(-39),game]
+  game=next
+  try {
+    localStorage.removeItem?.(HISTORY)
+    localStorage.setItem(KEY,data)
+    stored=data
+    blocked=false
+    warn('')
+    if (undo.length) {
+      try {localStorage.setItem(HISTORY,JSON.stringify({head:data,steps:undo}))}
+      catch {warn('本局已保存。儲存空間不足，重新整理後無法復原之前的步驟。')}
+    }
+  } catch {storageFailure()}
+  return true
+}
 try {
-  dismissed = localStorage.getItem(TIP)==='1'
-  stored = localStorage.getItem(KEY)
-  try { restore(stored) } catch {
-    warn('原有紀錄無法讀取。開始新局將覆蓋這筆紀錄。')
-  }
-} catch { storageFailure() }
+  dismissed=localStorage.getItem(TIP)==='1'
+  folded=localStorage.getItem(COLLAPSE)==='1'
+  stored=localStorage.getItem(KEY)
+  try {restore(stored)} catch {warn('原有紀錄無法讀取。開始新局將覆蓋這筆紀錄。')}
+} catch {storageFailure()}
 
 function dismiss() {
   dismissed = true
   try { localStorage.setItem(TIP,'1') } catch { /* 安裝提示不影響記錄。 */ }
 }
 
-function render(top=false) {
-  const oldFocus = document.activeElement?.closest?.('button')
-  const keyFocus = oldFocus?.matches(':focus-visible') && !sheet.open
-  app.innerHTML = playing() ? appView(game,score(),tab,privateView) : setupScreen({
-    count, chosen, resetting, platform, standalone: installed(),
-    banner: !installed() && !dismissed && !resetting && platform!=='desktop'
+
+function pulse(el) {
+  if (!reduced()) el?.animate?.([{scale:'.91'},{scale:'1.06',offset:.65},{scale:'1'}],{duration:230,easing:'ease-out'})
+}
+function render({top=false,follow=false,flash,enter=false}={}) {
+  const oldFocus=document.activeElement?.closest?.('button')
+  const keyFocus=oldFocus?.matches(':focus-visible') && !sheet.open
+  const previous=app.querySelector?.('.grid-wrap')
+  const pos=previous?[previous.scrollTop,previous.scrollLeft]:null
+  app.innerHTML=playing()?appView(game,score(),{mode,folded,edit,visible,section,canUndo:canUndo()}):setupScreen({
+    count,chosen,names,order,resetting,platform,standalone:installed(),
+    banner:!installed()&&!dismissed&&!resetting&&platform!=='desktop'
   })
+  const wrap=app.querySelector?.('.grid-wrap')
+  if (wrap) {
+    if (pos) wrap.scrollLeft=pos[1]
+    if (follow||!pos) {
+      const selected=wrap.querySelector('.selected')
+      wrap.scrollTop=edit&&selected?selected.offsetTop-(wrap.clientHeight-selected.clientHeight)/2:wrap.scrollHeight
+    } else wrap.scrollTop=pos[0]
+  }
   if (top) window.scrollTo(0,0)
   if (keyFocus) {
-    const next = [...app.querySelectorAll('button')].find(b => b.dataset.act===oldFocus.dataset.act && b.dataset.v===oldFocus.dataset.v)
+    const next=[...app.querySelectorAll('button')].find(b=>b.dataset.act===oldFocus.dataset.act && b.dataset.v===oldFocus.dataset.v)
     next?.focus({preventScroll:true})
   }
+  if (flash) pulse(app.querySelector?.(flash))
+  if (enter) app.firstElementChild?.classList.add('entrance')
+}
+
+function moveTo(id,smooth=true) {
+  const target=app.querySelector?.(id==='table'?'.overview':'#'+id)
+  target?.scrollIntoView?.({block:'start',behavior:smooth&&!reduced()?'smooth':'instant'})
+}
+function jump(id) {
+  if (id==='table'&&folded) setFolded(false)
+  section=id
+  moveTo(id)
+  updateDock()
+}
+function updateDock() {
+  if (!playing()) return
+  const buttons=app.querySelectorAll?.('.dock button')
+  if (!buttons?.length) return
+  const bottom=window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-5
+  const anchor=Math.min(window.innerHeight*.4,290)
+  let id='table'
+  for (const key of ['matrix','editor','guesses']) if (app.querySelector('#'+key).getBoundingClientRect().top<=anchor) id=key
+  if (bottom) id='guesses'
+  if (id===section && [...buttons].some(b=>b.dataset.v===id&&b.hasAttribute('aria-current'))) return
+  section=id
+  for (const b of buttons) {
+    if (b.dataset.v===id) b.setAttribute('aria-current','location')
+    else b.removeAttribute('aria-current')
+  }
+}
+function setFolded(value) {
+  folded=value
+  try {localStorage.setItem(COLLAPSE,value?'1':'0')} catch { /* 可在當頁收合。 */ }
+  render()
 }
 
 function sheetData(frame) {
@@ -106,15 +189,16 @@ function sheetData(frame) {
     })]
     case 'help': return ['使用說明',help()]
     case 'menu': return ['本局設定',menu(game,offlineReady,installed())]
-    case 'leader': return ['選擇隊長',picker(game.count,proposal().leader,true)]
-    case 'me': return ['我的座號',picker(game.count,frame.value,false)]
-    case 'person': return [`${frame.seat} 號${frame.seat===game.me?'（我）':''} · 身分筆記`,roleSheet(game,frame.seat,frame)]
-    case 'clear': return ['清空本次提案？',confirmation('只會清除這次的隊長、出隊名單和投票。已儲存的提案和身分筆記會保留。','confirm-clear','確定清空')]
+    case 'me': return ['我的座號',picker(game.count,frame.value)]
+    case 'players': return ['排座位與名字',players(frame)]
+    case 'cell': return [who(game,frame.seat),cellSheet(game,frame)]
+    case 'person': return [`${who(game,frame.seat)} · 身分筆記`,roleSheet(game,frame.seat,frame)]
+    case 'clear': return ['清空本次提案？',confirmation('只清除這次的隊長、出隊名單和投票。其他提案與身分筆記會保留。','confirm-clear','確定清空')]
     case 'take-back': return ['撤回上筆提案？',confirmation(
-      `上一筆投票會回到記票頁，可重新修改。${hasMarks(game.draft)?'目前尚未提交的出隊名單與票數將被取代。':''}${game.assassination?'刺殺結果也會一併撤回。':''}`,'confirm-back','確認撤回')]
+      `上一筆投票會回到記票區，可重新修改。${hasMarks(game.draft)?'目前尚未提交的出隊名單與票數將被取代。':''}${game.assassination?'刺殺結果也會一併撤回。':''}`,'confirm-back','確認撤回')]
     case 'inspect': return [`任務 ${frame.mission}`,inspect(frame.mission,game,score())]
     case 'review': return [`任務 ${frame.mission} · 第 ${frame.attempt} 次提案`,review(game,frame)]
-    case 'edit': return [`編輯任務 ${frame.mission} · 提案 ${frame.attempt}`,editBody(game,frame)]
+    case 'discard': return ['放棄尚未儲存的修改？',confirmation('這一列還有修改尚未儲存，離開後會恢復原來的紀錄。','discard','放棄修改')]
   }
 }
 function drawSheet(keep=false) {
@@ -146,95 +230,269 @@ function back() {
   if (frames.length) drawSheet()
   else close()
 }
-function changeTab(next) {
-  close()
-  tab = next
-  render(true)
-}
-function proposalChanged() {
-  if (editing()) drawSheet(true)
-  else { save(); render() }
-}
-function changeBallot(action, n) {
-  const p = proposal()
+
+function modifyProposal(p,action,n,mission) {
+  const q=clone(p)
   if (action==='team') {
-    if (p.team.includes(n)) p.team = p.team.filter(x=>x!==n)
+    if (q.team.includes(n)) q.team=q.team.filter(id=>id!==n)
     else {
-      const needed = sizes[game.count][(editing()?.mission||score().mission)-1]
-      if (p.team.length>=needed) {
-        const msg = `這次最多 ${needed} 人，請先取消一位隊員`
-        if (editing()) {
-          const el = sheet.querySelector('.edit-footer .totals')
-          const old = el.innerHTML
-          if (!el.querySelector('.row-error')) {
-            el.innerHTML = '<span class="row-error" role="alert">請先取消一位隊員</span>'
-            setTimeout(()=>{el.innerHTML=old},1800)
-          }
-        } else toast(msg)
-        return
-      }
-      p.team = [...p.team,n].sort((a,b)=>a-b)
+      const max=sizes[game.count][mission-1]
+      if (q.team.length>=max) throw new Error(`最多 ${max} 位隊員，請先取消一位`)
+      q.team=[...q.team,n].sort((a,b)=>a-b)
     }
-  } else if (action==='fill') p.votes = p.votes.map(v=>v||n)
-  else {
-    const v = action==='yes'?1:-1
-    p.votes[n-1] = p.votes[n-1]===v ? 0 : v
+  } else if (action==='captain') q.leader=q.leader===n?0:n
+  else if (action==='fill') q.votes=q.votes.map(v=>n===0?0:(v||n))
+  else if (action==='vote') q.votes[n-1]=({0:1,1:-1,'-1':0})[q.votes[n-1]]
+  else if (action==='black') q.fails=n
+  clearStaleResult(q)
+  return q
+}
+function clearStaleResult(q) {
+  if (q.approved===undefined && tally(q.votes).approved!==true) delete q.fails
+}
+function recordEdit(entry) {
+  if (JSON.stringify(entry)===JSON.stringify(edit.entry)) return
+  edit.undo=[...edit.undo.slice(-39),edit.entry]
+  edit.entry=entry
+}
+function setProposal(entry,flash) {
+  if (edit) recordEdit(entry)
+  else if (!save({...game,draft:entry})) return
+  render({flash})
+}
+function reviewEntry(row=active()) {
+  const {mission,attempt,index}=row
+  const p=row.entry||game.draft
+  const approved=tally(p.votes).approved ?? p.approved ?? null
+  const fails=approved?(p.fails ?? null):null
+  open('review',{mission,attempt,index,entry:{...clone(p),approved,fails}})
+}
+function commit({entry,index,mission,attempt}) {
+  let next
+  try {next=saveRecord(game,entry,index)}
+  catch (e) {
+    if (sheet.open) sheet.querySelector('#review-error').textContent=e.message
+    else toast(e.message)
+    return
   }
-  proposalChanged()
+  if (!save(next)) return
+  const savedEdit=index!==undefined
+  close()
+  edit=null
+  mode='team'
+  render({follow:true})
+  if (score().ending) jump('editor')
+  else if (savedEdit) jump('matrix')
+  else jump(folded?'matrix':'table')
+  toast(`任務 ${mission} · 提案 ${attempt} 已${savedEdit?'更新':'儲存'}`)
+}
+function at(index) {
+  if (edit?.index===index) return edit
+  if (index===game.records.length) return {mission:score().mission,attempt:score().attempt,entry:game.draft}
+  const {mission,attempt}=score().log[index]
+  return {mission,attempt,index,entry:game.records[index]}
+}
+function editWhole(row) {
+  const {index,mission,attempt,entry}=row
+  close()
+  if (index===undefined) {
+    edit=null
+    if (!save({...game,draft:entry})) return
+  } else if (index===edit?.index) recordEdit(entry)
+  else edit={index,mission,attempt,entry,undo:[]}
+  render({follow:true})
+  jump('editor')
+}
+function saveCell(frame) {
+  const {index,entry}=frame
+  if (edit && edit.index===index) recordEdit(entry)
+  else if (index===undefined) {
+    if (!save({...game,draft:entry})) return
+  } else {
+    try {
+      const decided=tally(entry.votes).approved
+      if (decided!==null && decided!==entry.approved) throw new Error('這一票會改變組隊結果，請點「編輯整列」核對票數。')
+      if (!save(saveRecord(game,entry,index))) return
+    } catch(e) {sheet.querySelector('#review-error').textContent=e.message;return}
+  }
+  close()
+  render({flash:`[data-act="cell"][data-v="${index??game.records.length}-${frame.seat}"]`})
 }
 
-function reviewEntry() {
-  const edit = editing()
-  const {leader,team,votes} = proposal()
-  const {mission,attempt,index} = edit||score()
-  const approved = tally(votes).approved ?? edit?.entry.approved ?? null
-  const fails = approved===true && edit?.entry.approved ? edit.entry.fails : null
-  open('review',{ mission, attempt, index, entry:{ leader,team:[...team],votes:[...votes],approved,fails } })
-}
-function commit() {
-  const {entry,index,mission,attempt} = current()
-  const isEdit = index!==undefined
-  try { game = saveRecord(game, entry, index) }
-  catch (e) { sheet.querySelector('#review-error').textContent=e.message;return }
-  if (!save()) return
-  close()
-  if (!isEdit) tab = 'vote'
-  render(!isEdit)
-  toast(`任務 ${mission} · 提案 ${attempt} 已${isEdit?'更新':'儲存'}`)
-}
 function startGame() {
   if (!chosen || chosen>count) return
-  game = newGame(count,chosen)
-  resetting = false
-  privateView = false
-  if (!save()) return
-  if (!blocked) warn('')
-  changeTab('vote')
+  if (!save(newGame(count,chosen,names,order),'start')) return
+  resetting=false
+  resetView()
+  close()
+  render({top:true,follow:true,enter:true})
+}
+function openPlayers(focus) {
+  const list=playing()?game.people.map(p=>p.name):seatIds(count).map(n=>names[n-1]||'')
+  open('players',{focus,names:list,order:[...(playing()?game.order:order)],me:playing()?game.me:chosen,selected:0})
+  if (focus) {
+    const input=sheet.querySelector('#name-'+focus)
+    input?.focus?.({preventScroll:true})
+    input?.closest?.('.name-field')?.scrollIntoView?.({block:'center'})
+  }
+}
+function savePlayers(frame) {
+  const clean=frame.names.map(s=>s.trim())
+  if (playing()) {
+    const people=game.people.map((p,i)=>({...p,name:clean[i]}))
+    if (!save({...game,people,order:frame.order})) return
+  } else {
+    if (order.some((v,i)=>frame.order[i]!==v)) pinned=true
+    order=frame.order
+    names=[...clean,...names.slice(count)]
+  }
+  back()
+  render()
+  if (!sheet.open) toast('已儲存座位和名字')
+}
+function refreshMap(frame,changed=[]) {
+  const map=sheet.querySelector('#arrange-map')
+  map.innerHTML=arrangeMap(frame)
+  for (const el of sheet.querySelectorAll?.('.name-field')||[]) {
+    el.classList.toggle('focused',Number(el.querySelector('input').dataset.name)===frame.selected)
+  }
+  for (const n of changed) pulse(map.querySelector?.(`[data-v="${n}"]`))
+}
+function swap(frame,a,b) {
+  frame.order=swapSeats(frame.order,a,b)
+  frame.selected=0
+  refreshMap(frame,[a,b])
+}
+function arrange(frame,kind) {
+  const [bottom,...others]=frame.order
+  if (kind==='sort') frame.order=faceMe(seatIds(frame.order.length),frame.me)
+  else if (kind==='reverse') frame.order=[bottom,...others.reverse()]
+  else frame.order=faceMe(frame.order,frame.me)
+  frame.selected=0
+  refreshMap(frame)
 }
 
-async function perform(action, value) {
-  const n = Number(value), frame=current()
-  switch (action) {
-    case 'close': close(); break
-    case 'back': back(); break
-    case 'choose-count':
-      count = n
-      if (chosen>n) chosen=0
+// 點一下交換，或在調整面板中用單指拖曳。常用的圓桌畫面仍可正常滑動頁面。
+let drag=null, ignoreTap=0
+sheet.addEventListener('pointerdown',e=>{
+  const el=e.target.closest?.('[data-act="select-place"]')
+  if (!el || !e.isPrimary || e.button!==0 || current()?.name!=='players') return
+  ignoreTap=0
+  el.setPointerCapture(e.pointerId)
+  drag={el,x:e.clientX,y:e.clientY,id:e.pointerId,a:Number(el.dataset.v),b:0,moving:false}
+})
+sheet.addEventListener('pointermove',e=>{
+  if (e.pointerId!==drag?.id || !drag) return
+  const {el}=drag, x=e.clientX-drag.x, y=e.clientY-drag.y
+  if (!drag.moving && Math.hypot(x,y)<7) return
+  drag.moving=true
+  el.classList.add('dragged')
+  el.style.transform=`translate(calc(-50% + ${x}px),calc(-50% + ${y}px)) scale(1.08)`
+  drag.b=0
+  let target=null, best=52
+  for (const node of sheet.querySelectorAll('.chair')) {
+    node.classList.remove('drop-here')
+    if (node===el) continue
+    const r=node.getBoundingClientRect()
+    const d=Math.hypot(r.x+r.width/2-e.clientX,r.y+r.height/2-e.clientY)
+    if (d<best) {best=d;target=node}
+  }
+  if (target) {
+    drag.b=Number(target.dataset.v)
+    target.classList.add('drop-here')
+  }
+})
+function finishDrag(e) {
+  if (!drag || e.pointerId!==drag.id) return
+  const {a,b,el,moving}=drag
+  drag=null
+  el.classList.remove('dragged')
+  el.style.removeProperty('transform')
+  if (!moving || current()?.name!=='players') return
+  ignoreTap=Date.now()+400
+  if (b && e.type==='pointerup') swap(current(),a,b)
+  else refreshMap(current())
+}
+sheet.addEventListener('pointerup',finishDrag)
+sheet.addEventListener('pointercancel',finishDrag)
+sheet.addEventListener('lostpointercapture',finishDrag)
+sheet.addEventListener('input',e=>{
+  const frame=current(),n=Number(e.target.dataset.name)
+  if (frame?.name!=='players'||!n) return
+  frame.names[n-1]=e.target.value
+  refreshMap(frame)
+})
+sheet.addEventListener('keydown',e=>{
+  const n=Number(e.target.dataset.name)
+  if (e.key!=='Enter'||e.isComposing||!n||current()?.name!=='players') return
+  e.preventDefault()
+  const next=sheet.querySelector('#name-'+(n+1))
+  if (next) next.focus()
+  else e.target.blur()
+})
+
+async function perform(action,value='') {
+  const n=Number(value),frame=current()
+  if (edit && ['cell','edit','result','to-active','take-back','new','exit-edit'].includes(action)) {
+    const target=Number(value.split('-')[0])
+    const same=['cell','edit','result'].includes(action) && target===edit.index
+    if (!same) {
+      if (JSON.stringify(game.records[edit.index])!==JSON.stringify(edit.entry)) {
+        open('discard',{action,value})
+        return
+      }
+      edit=null
       render()
+    }
+  }
+  switch (action) {
+    case 'close': close();break
+    case 'back': back();break
+    case 'discard':
+      edit=null
+      close()
+      render()
+      perform(frame.action,frame.value)
+      break
+    case 'choose-count':
+      count=n
+      if (chosen>n) chosen=0
+      order=pinned?resizeOrder(order,n):faceMe(seatIds(n),chosen)
+      render({flash:'.orbit'})
       break
     case 'choose-seat':
-      if (frame?.name==='me') { frame.value=n; drawSheet(true) }
-      else { chosen=n; render() }
+      if (frame?.name==='me') {frame.value=n;drawSheet(true)}
+      else {
+        chosen=n
+        if (!pinned) order=faceMe(order,chosen)
+        render({flash:'.chair.own'})
+      }
       break
-    case 'start': startGame(); break
+    case 'start':startGame();break
     case 'new':
-      resetting = true
-      chosen = 0
-      count = game.count
+      resetting=true
+      visible=false
+      chosen=0
+      count=game.count
+      order=[...game.order]
+      names=game.people.map(p=>p.name)
+      pinned=false
       close()
-      render(true)
+      render({top:true,enter:true})
       break
-    case 'cancel-reset': resetting=false; render(true); break
+    case 'cancel-reset':resetting=false;render({top:true,follow:true});break
+    case 'players':openPlayers(n);break
+    case 'select-place':
+      if (frame.selected && frame.selected!==n) swap(frame,frame.selected,n)
+      else {frame.selected=frame.selected?0:n;refreshMap(frame,[n])}
+      break
+    case 'arrange':arrange(frame,value);break
+    case 'clear-names':
+      frame.names.fill('')
+      for (const input of sheet.querySelectorAll?.('input[data-name]')||[]) input.value=''
+      refreshMap(frame)
+      break
+    case 'save-players':savePlayers(frame);break
     case 'help': open('help'); break
     case 'menu': open('menu'); break
     case 'dismiss': dismiss(); render(); break
@@ -269,67 +527,144 @@ async function perform(action, value) {
       }
       break
     }
-    case 'change-me': open('me',{value:game.me});break
+
+    case 'change-me':open('me',{value:game.me});break
     case 'confirm-me':
-      game.me=frame.value
-      save();close();render();break
-    case 'tab': changeTab(value);break
-    case 'privacy': privateView=!privateView; render();break
-    case 'person':
-      if (tab==='people' && privateView) return
-      open('person',{seat:n,...game.people[n-1]})
+      if (save({...game,me:frame.value,order:faceMe(game.order,frame.value)})) {close();render()}
       break
-    case 'role':
-      frame.role = value
-      frame.note = sheet.querySelector('#note').value
-      drawSheet(true)
+    case 'jump':jump(value);break
+    case 'privacy':
+      visible=!visible
+      render()
+      if (visible) moveTo('guesses')
       break
-    case 'save-role':
-      game.people[frame.seat-1]={role:frame.role,note:sheet.querySelector('#note').value.trim()}
-      if (save()) { close();render();toast(`已儲存 ${frame.seat} 號的筆記`) }
-      break
-    case 'captain': open('leader');break
-    case 'pick-leader':
-      proposal().leader = n
-      back()
-      proposalChanged()
-      break
-    case 'clear':open('clear');break
-    case 'confirm-clear':
-      Object.assign(proposal(),draft(game.count))
-      back()
-      proposalChanged()
-      break
-    case 'yes': case 'no': case 'team': case 'fill': changeBallot(action,n);break
-    case 'inspect': open('inspect',{mission:n});break
-    case 'to-active': changeTab('vote');break
-    case 'review': reviewEntry();break
-    case 'approved': frame.entry.approved=!!n; frame.entry.fails=null; drawSheet(true);break
-    case 'fails': frame.entry.fails=n; drawSheet(true);break
-    case 'commit': commit();break
-    case 'edit': {
-      const {mission,attempt}=score().log[n]
-      const entry=JSON.parse(JSON.stringify(game.records[n]))
-      open('edit',{index:n,entry,mission,attempt})
+    case 'person': {
+      if (!visible) return
+      const {role,note}=drafts.get(n)||game.people[n-1]
+      open('person',{seat:n,role,note})
       break
     }
-    case 'take-back': if (game.records.length) open('take-back');break
+    case 'role':
+      frame.role=value
+      frame.note=sheet.querySelector('#note').value
+      drawSheet(true)
+      break
+    case 'save-role': {
+      const people=game.people.slice()
+      people[frame.seat-1]={...people[frame.seat-1],role:frame.role,note:sheet.querySelector('#note').value.trim()}
+      if (save({...game,people})) {
+        drafts.delete(frame.seat)
+        close()
+        render()
+        toast(`已儲存 ${frame.seat} 號的筆記`)
+      }
+      break
+    }
+    case 'undo':
+      if (!canUndo()) return
+      if (edit) edit.entry=edit.undo.pop()
+      else if (!save(undo[undo.length-1],'undo')) return
+      drafts.clear()
+      render({follow:true})
+      toast('已復原上一步')
+      break
+    case 'fold':setFolded(!folded);break
+    case 'mode':mode=value;render();break
+    case 'at-table':case 'captain':case 'team':case 'vote':case 'fill':case 'black': {
+      const key=action==='at-table'?mode:action
+      try {
+        const entry=modifyProposal(proposal(),key,n,active().mission)
+        setProposal(entry,`[data-act="${action}"][data-v="${n}"]`)
+      } catch(e) {toast(e.message)}
+      break
+    }
+    case 'clear':open('clear');break
+    case 'confirm-clear':
+      back()
+      setProposal(edit?{...draft(game.count),approved:edit.entry.approved,fails:null}:draft(game.count))
+      break
+    case 'cell': {
+      const [index,seat]=value.split('-').map(Number)
+      const {index:i,entry,mission,attempt}=at(index)
+      open('cell',{index:i,entry:clone(entry),mission,attempt,seat})
+      break
+    }
+    case 'cell-team':case 'cell-captain':
+      try {frame.entry=modifyProposal(frame.entry,action.slice(5),frame.seat,frame.mission);drawSheet(true)}
+      catch(e) {sheet.querySelector('#review-error').textContent=e.message}
+      break
+    case 'cell-vote':
+      frame.entry.votes[frame.seat-1]=n
+      clearStaleResult(frame.entry)
+      drawSheet(true)
+      break
+    case 'save-cell':saveCell(frame);break
+    case 'full-edit':editWhole(frame);break
+    case 'edit':editWhole(at(n));break
+    case 'exit-edit':case 'to-active':
+      edit=null
+      close()
+      render({follow:true})
+      jump('editor')
+      break
+    case 'inspect':open('inspect',{mission:n});break
+    case 'result':reviewEntry(at(n));break
+    case 'review':reviewEntry();break
+    case 'approved':frame.entry.approved=!!n;frame.entry.fails=null;drawSheet(true);break
+    case 'fails':frame.entry.fails=n;drawSheet(true);break
+    case 'commit':commit(frame);break
+    case 'advance': {
+      const {mission,attempt}=score()
+      const p=game.draft
+      const {approved,missing}=tally(p.votes)
+      if (missing || approved===null || (approved && p.fails==null)) return
+      commit({entry:{...p,approved,fails:approved?p.fails:null},mission,attempt})
+      break
+    }
+    case 'take-back':if (game.records.length) open('take-back');break
     case 'confirm-back':
-      game=takeBack(game)
-      if (save()) {changeTab('vote');toast('上一筆提案已回到記票頁')}
+      if (save(takeBack(game))) {
+        close()
+        render({follow:true})
+        jump('editor')
+        toast('已撤回上一筆提案')
+      }
       break
     case 'assassinate':
-      game.assassination = value==='clear'?null:value
-      save()
-      render()
+      if (save({...game,assassination:value==='clear'?null:value})) render({flash:'.victory-icon'})
       break
   }
 }
 
 document.addEventListener('click',e=>{
-  const button = e.target.closest('button[data-act]')
-  if (button && !button.disabled) perform(button.dataset.act,button.dataset.v)
+  const button=e.target.closest('button[data-act]')
+  if (!button || button.disabled || (button.dataset.act==='select-place'&&Date.now()<ignoreTap)) return
+  perform(button.dataset.act,button.dataset.v)
 })
+document.addEventListener('change',e=>{
+  const seat=Number(e.target.dataset.seat),role=e.target.value
+  if (!visible||!seat||!roles.includes(role)) return
+  const people=game.people.slice()
+  people[seat-1]={...people[seat-1],role}
+  drafts.delete(seat)
+  if (save({...game,people})) {
+    render()
+    app.querySelector?.(`select[data-seat="${seat}"]`)?.focus({preventScroll:true})
+  }
+})
+function hidePersonal() {
+  if (!visible) return
+  const f=current()
+  if (f?.name==='person') {
+    drafts.set(f.seat,{role:f.role,note:sheet.querySelector('#note').value})
+    close()
+  }
+  visible=false
+  render()
+}
+document.addEventListener('visibilitychange',()=>{if (document.hidden) hidePersonal()})
+window.addEventListener('pagehide',hidePersonal)
+window.addEventListener('scroll',updateDock,{passive:true})
 sheet.addEventListener('cancel', e=>{ e.preventDefault(); back() })
 sheet.addEventListener('click', e=>{
   if (e.target!==sheet) return
@@ -352,7 +687,7 @@ window.addEventListener('appinstalled',()=>{
 })
 displayMode.addEventListener?.('change',()=>render())
 
-render()
+render({enter:true,follow:true})
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(async()=>{
     await navigator.serviceWorker.ready
