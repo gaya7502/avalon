@@ -388,7 +388,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,.grid-wrap:focus-v
 .chair[data-density="small"],.landing[data-density="small"] {border-radius:13px}
 .chair[data-density="slim"],.landing[data-density="slim"] {border-radius:10px}
 .chair[data-density="slim"] b {font-size:16px}
-.chair[data-density="slim"] .seat-name {font-size:11px;max-width:calc(100% - 2px)}
+.chair[data-density="slim"] .seat-name {font-size:clamp(10px,3.3vw,11px);letter-spacing:-.02em;max-width:100%}
+.setup .chair[data-density="slim"] .own-tag,.arrange .chair[data-density="slim"] .own-tag {
+  top:-9px;left:50%;right:auto;transform:translateX(-50%);height:14px;width:16px;border-radius:5px;
+}
 .chair:not([data-density="normal"]) .lead-tag,.chair:not([data-density="normal"]) .vote-tag {top:-8px;height:15px;width:15px;font-size:12px}
 .chair:not([data-density="normal"]) .lead-tag {left:-2px}
 .chair:not([data-density="normal"]) .lead-tag .ic {width:11px}
@@ -669,6 +672,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,.grid-wrap:focus-v
   .long-table.live {--ch:48px;height:219px}
   .seat-controls {margin-top:5px}
   .config .start+.privacy {margin-top:8px}
+}
+@media(max-height:680px) and (max-width:600px) {
+  #app .config {padding-top:10px;padding-bottom:calc(var(--bottom) + 8px)}
+  .config-content .apart {margin-bottom:6px}
+  .install-tip {margin-bottom:9px}
+  .tip-info {min-height:48px}
+  .config .start {margin-top:12px}
+  .config .start+.privacy {margin-top:6px}
 }
 /* 短螢幕保留整排操作鍵與長桌，優先縮短裝飾與區塊間距。 */
 @media(max-height:759px) and (max-width:600px) {
