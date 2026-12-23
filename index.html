@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a1121">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="阿瓦隆筆記">
+  <meta name="description" content="5 至 10 人的阿瓦隆私人筆記本。記下組隊投票、任務結果與身分推測，支援離線使用。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./crest.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="preload" href="./avalon.webp" as="image" fetchpriority="high">
+  <link rel="stylesheet" href="./style.css">
+  <title>阿瓦隆筆記</title>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div id="warning" role="alert" hidden></div>
+  <div id="app">
+    <div class="loading">
+      <img src="./crest.svg" width="64" height="64" alt="">
+      <h1>阿瓦隆筆記</h1>
+      <noscript>請啟用 JavaScript 以開始記錄。</noscript>
+    </div>
+  </div>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+</body>
+</html>
